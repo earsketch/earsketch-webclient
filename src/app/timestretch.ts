@@ -1,47 +1,77 @@
-import audioContext from "../audio/context"
+// Time-stretch audio buffers to fit a tempo map.
+// The actual stretching (Kali, a JS implementation of WSOLA) happens in a pool of Web Workers (see timestretch.worker.ts),
+// so that stretching clips after a script run doesn't block the main thread.
 import { TempoMap } from "./tempo"
+import type { StretchRequest, StretchResponse } from "./timestretch.worker"
 
-export function timestretchBuffer(input: AudioBuffer, sourceTempo: number, targetTempoMap: TempoMap, start: number) {
-    let stretched = timestretch(input.getChannelData(0), sourceTempo, targetTempoMap, start)
-    const stretchedBuffer = new AudioBuffer({ numberOfChannels: input.numberOfChannels, length: stretched.length, sampleRate: input.sampleRate })
-    stretchedBuffer.copyToChannel(stretched, 0)
-
-    // Timestretch first channel to determine buffer length, then timestretch remaining channels
-    for (let c = 1; c < input.numberOfChannels; c++) {
-        stretched = timestretch(input.getChannelData(c), sourceTempo, targetTempoMap, start)
-        stretchedBuffer.copyToChannel(stretched, c)
-    }
-    return stretchedBuffer
+interface PoolWorker {
+    worker: Worker
+    pending: Map<number, { resolve: (output: Float32Array) => void, reject: (error: Error) => void }>
 }
 
-function timestretch(input: Float32Array, sourceTempo: number, targetTempoMap: TempoMap, start: number) {
-    // Use Kali, a JS implementation of the WSOLA timestretch algorithm
-    const kali = new Kali(1)
-    const USE_QUICK_SEARCH_ALG = true
-    kali.setup(audioContext.sampleRate, 1, USE_QUICK_SEARCH_ALG)
-    // For reasons unknown, Kali tends to output a discontinuity at the start.
-    // So, we warm it up by feeding in (and then dropping) some silence.
-    const padding = new Float32Array(1024)
-    kali.input(padding)
-    kali.process()
-    kali.output(padding)
+// Leave a core for the main thread (and the audio thread), but don't spin up more workers than we're likely to use.
+const MAX_WORKERS = Math.max(1, Math.min(4, (window.navigator.hardwareConcurrency ?? 2) - 1))
+const pool: PoolWorker[] = []
+let nextId = 0
 
-    // Feed the input buffer to Kali a little bit at a time,
-    // calling `kali.setTempo` over the duration of the buffer to respond to tempo changes.
-    const CHUNK_SIZE = 128 // granularity of tempo updates
-    const startTime = targetTempoMap.measureToTime(start)
-    let samples = 0
-    for (let i = 0; i < input.length; i += CHUNK_SIZE) {
-        const factor = targetTempoMap.getTempoAtTime(startTime + samples / audioContext.sampleRate) / sourceTempo
-        kali.setTempo(factor)
-        // May be shorter than CHUNK_SIZE if this is the last chunk.
-        const chunk = input.subarray(i, i + CHUNK_SIZE)
-        kali.input(chunk)
-        kali.process()
-        samples += chunk.length / factor
+function createWorker() {
+    const poolWorker: PoolWorker = {
+        worker: new Worker(new URL("./timestretch.worker.ts", import.meta.url), { type: "module" }),
+        pending: new Map(),
     }
-    const output = new Float32Array(Math.round(samples))
-    kali.flush()
-    kali.output(output)
-    return output
+    poolWorker.worker.onmessage = ({ data }: MessageEvent<StretchResponse>) => {
+        const job = poolWorker.pending.get(data.id)!
+        poolWorker.pending.delete(data.id)
+        if ("output" in data) {
+            job.resolve(data.output)
+        } else {
+            job.reject(new Error(`Timestretch failed: ${data.error}`))
+        }
+    }
+    poolWorker.worker.onerror = event => {
+        // The worker failed outside of a job (e.g. it couldn't load). Fail its jobs and replace it next time.
+        event.preventDefault()
+        const error = new Error(`Timestretch worker error: ${event.message}`)
+        for (const job of poolWorker.pending.values()) {
+            job.reject(error)
+        }
+        poolWorker.worker.terminate()
+        const index = pool.indexOf(poolWorker)
+        if (index !== -1) pool.splice(index, 1)
+    }
+    pool.push(poolWorker)
+    return poolWorker
+}
+
+function getWorker() {
+    // Use an idle worker if there is one, start a new worker if we can, or else queue on the least busy worker.
+    const idle = pool.find(w => w.pending.size === 0)
+    if (idle) return idle
+    if (pool.length < MAX_WORKERS) return createWorker()
+    return pool.reduce((a, b) => b.pending.size < a.pending.size ? b : a)
+}
+
+function timestretch(input: Float32Array, sampleRate: number, sourceTempo: number, targetTempoMap: TempoMap, start: number) {
+    const { worker, pending } = getWorker()
+    const id = nextId++
+    // Copy the input: source buffers are cached and reused, so we can't transfer them.
+    const request: StretchRequest = { id, input: input.slice(), sampleRate, sourceTempo, tempoPoints: targetTempoMap.points, start }
+    return new Promise<Float32Array>((resolve, reject) => {
+        pending.set(id, { resolve, reject })
+        worker.postMessage(request, [request.input.buffer])
+    })
+}
+
+export async function timestretchBuffer(input: AudioBuffer, sourceTempo: number, targetTempoMap: TempoMap, start: number) {
+    // Stretch all channels in parallel. The first channel determines the buffer length.
+    const channels = []
+    for (let c = 0; c < input.numberOfChannels; c++) {
+        channels.push(timestretch(input.getChannelData(c), input.sampleRate, sourceTempo, targetTempoMap, start))
+    }
+    const stretched = await Promise.all(channels)
+    const stretchedBuffer = new AudioBuffer({ numberOfChannels: input.numberOfChannels, length: stretched[0].length, sampleRate: input.sampleRate })
+    for (const [c, channel] of stretched.entries()) {
+        stretchedBuffer.copyToChannel(channel, c)
+    }
+    return stretchedBuffer
 }

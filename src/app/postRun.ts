@@ -32,7 +32,7 @@ export async function postRun(result: DAWData) {
     // STEP 3: Insert buffers into clips, fix clip loops/effect lengths, and timestretch clips to fit the tempo map.
     // Before fixing the clips, retrieve the clip tempo info from the metadata cache for a special treatment for the MAKEBEAT clips.
     await getClipTempo(result)
-    fixClips(result, buffers)
+    await fixClips(result, buffers)
     // STEP 4: Warn user about overlapping tracks or effects placed on tracks with no audio.
     checkOverlap(result)
     checkEffects(result)
@@ -53,8 +53,8 @@ export async function loadBuffersForTransformedClips(result: DAWData) {
         promises.push(promise)
     }
 
-    // Handle transformed clips
-    for (const [key, def, sound] of await Promise.all(promises)) {
+    // Handle transformed clips (in parallel, since stretching happens in worker threads)
+    await Promise.all((await Promise.all(promises)).map(async ([key, def, sound]) => {
         // For consistency with old behavior, use clip tempo if available and initial tempo if not.
         const baseTempo = sound.tempo ?? tempoMap.points[0].tempo
         // Stretched clips will update this value with the stretched tempo.
@@ -75,7 +75,7 @@ export async function loadBuffersForTransformedClips(result: DAWData) {
             tempo = Math.abs(def.stretchFactor * baseTempo)
             if (sound.tempo === undefined) {
                 // Case: stretch a tempoless sound
-                buffer = timestretchBuffer(buffer, tempo, new TempoMap([{ measure: 1, tempo: baseTempo }]), 1)
+                buffer = await timestretchBuffer(buffer, tempo, new TempoMap([{ measure: 1, tempo: baseTempo }]), 1)
                 tempo = undefined
             }
         }
@@ -83,7 +83,7 @@ export async function loadBuffersForTransformedClips(result: DAWData) {
             metadata: Promise.resolve({ ...sound, file_key: key, tempo }),
             buffer: Promise.resolve(buffer),
         }
-    }
+    }))
 }
 
 function reverseBuffer(input: AudioBuffer) {
@@ -174,12 +174,17 @@ function roundUpToDivision(seconds: number, tempo: number) {
     return [posIncrement, duration]
 }
 
-const clipCache = new Map<string, AudioBuffer>()
+// Slicing is cheap and synchronous, so sliced clips are cached as buffers.
+// Stretching happens in worker threads, so stretched clips are cached as promises:
+// this lets identical stretches (e.g. loop repeats) share one job while it's still in flight.
+const clipCache = new Map<string, AudioBuffer | Promise<AudioBuffer>>()
 
 // Size of the sliced/time-stretched clip cache (for the Debug panel).
 export function getClipCacheStats() {
     let bytes = 0
     for (const buffer of clipCache.values()) {
+        // In-flight stretches don't hold a buffer yet.
+        if (buffer instanceof Promise) continue
         bytes += buffer.length * buffer.numberOfChannels * 4
     }
     return { entries: clipCache.size, bytes }
@@ -199,8 +204,11 @@ function sliceAudioBuffer(buffer: AudioBuffer, start: number, end: number, tempo
 }
 
 // Fill in looped clips with multiple clips.
-export function fixClips(result: DAWData, buffers: { [key: string]: AudioBuffer }) {
+export async function fixClips(result: DAWData, buffers: { [key: string]: AudioBuffer }) {
     const tempoMap = new TempoMap(result)
+    // Audio for clips that are still being stretched. Clip layout doesn't depend on stretched audio,
+    // so we lay out all the clips first and then wait for the stretches to finish.
+    const pendingAudio: Promise<void>[] = []
     // step 1: fill in looped clips
     result.length = 0
 
@@ -244,8 +252,12 @@ export function fixClips(result: DAWData, buffers: { [key: string]: AudioBuffer 
             let measure = clip.measure
             let first = true
             while ((first || clip.loop) && measure < endMeasure - fillableGapMinimum) {
-                let newClip
-                ({ clip: newClip, posIncrement, duration } = fixClip(clip, first, duration, endMeasure, measure, tempoMap, posIncrement))
+                let newClip, audio
+                ({ clip: newClip, audio, posIncrement, duration } = fixClip(clip, first, duration, endMeasure, measure, tempoMap, posIncrement))
+                if (audio instanceof Promise) {
+                    const pendingClip = newClip
+                    pendingAudio.push(audio.then(buffer => { pendingClip.audio = buffer }))
+                }
                 newClips.push(newClip)
                 measure += posIncrement
                 first = false
@@ -254,6 +266,9 @@ export function fixClips(result: DAWData, buffers: { [key: string]: AudioBuffer 
 
         track.clips = newClips
     }
+
+    // step 2: wait for time-stretched audio
+    await Promise.all(pendingAudio)
 }
 
 function applyEnvelope(buffer: AudioBuffer, startRamp: boolean, endRamp: boolean) {
@@ -273,7 +288,7 @@ function fixClip(clip: Clip, first: boolean, duration: number, endMeasure: numbe
     const filekey = clip.filekey
     const start = first ? clip.start : 1
     const end = first ? Math.min(duration + 1, clip.end) : 1 + Math.min(duration, endMeasure - measure)
-    let buffer = clip.sourceAudio
+    let buffer: AudioBuffer | Promise<AudioBuffer> = clip.sourceAudio
     const sliceStart = start !== 1
     const sliceEnd = end !== duration + 1
     const needSlice = sliceStart || sliceEnd
@@ -295,29 +310,43 @@ function fixClip(clip: Clip, first: boolean, duration: number, endMeasure: numbe
         if (cached === undefined) {
             // For consistency with old behavior, use initial tempo if clip tempo is unavailable.
             const tempo = clip.tempo ?? tempoMap.points[0].tempo
-            buffer = clip.sourceAudio
-            buffer = needSlice ? sliceAudioBuffer(clip.sourceAudio, start, end, tempo) : buffer
-            buffer = needStretch ? timestretchBuffer(buffer, tempo, tempoMap, measure) : buffer
-            applyEnvelope(buffer, sliceStart, sliceEnd)
+            const sliced = needSlice ? sliceAudioBuffer(clip.sourceAudio, start, end, tempo) : clip.sourceAudio
+            if (needStretch) {
+                const stretched = timestretchBuffer(sliced, tempo, tempoMap, measure).then(stretched => {
+                    applyEnvelope(stretched, sliceStart, sliceEnd)
+                    // Swap the promise for the finished buffer, so later runs can use it synchronously.
+                    clipCache.set(cacheKey, stretched)
+                    return stretched
+                })
+                // Don't cache failures, so that a later run can retry.
+                stretched.catch(() => clipCache.delete(cacheKey))
+                buffer = stretched
+            } else {
+                applyEnvelope(sliced, sliceStart, sliceEnd)
+                buffer = sliced
+            }
             clipCache.set(cacheKey, buffer)
         }
     }
 
     if (clip.tempo === undefined) {
         // Clip has no tempo, so use an even increment: quarter note, half note, whole note, etc.
-        [posIncrement, duration] = roundUpToDivision(buffer.duration, tempoMap.getTempoAtMeasure(measure))
+        // (Only clips with a tempo get stretched, so this buffer is never a promise.)
+        [posIncrement, duration] = roundUpToDivision((buffer as AudioBuffer).duration, tempoMap.getTempoAtMeasure(measure))
     }
 
+    // If the audio is still being stretched, `fixClips` fills in `audio` once it's ready.
+    const audio = buffer
     clip = {
         ...clip,
-        audio: buffer,
+        audio: buffer instanceof Promise ? undefined! : buffer,
         filekey,
         measure,
         start,
         end,
         loopChild: !first,
     }
-    return { clip, posIncrement, duration }
+    return { clip, audio, posIncrement, duration }
 }
 
 // Warn users when a clips overlap each other. Done after execution because
