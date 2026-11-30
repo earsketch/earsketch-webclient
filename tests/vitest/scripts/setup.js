@@ -1,5 +1,4 @@
 import { expect } from "vitest"
-import "@lib/kali.min" // assigns window.Kali, used by createAudioStretch
 
 function sortClips(a, b) {
     return a.measure - b.measure
