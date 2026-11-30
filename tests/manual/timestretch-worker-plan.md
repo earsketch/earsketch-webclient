@@ -72,3 +72,13 @@ Do it in two steps:
    tonal clips and drum loops.
 
 This branch implements step 1.
+
+## Deviations
+
+Implementation details are in [timestretch-worker.md](timestretch-worker.md). In short:
+
+- Kali was patched in place to assign `globalThis.Kali` rather than vendored separately.
+- The worker uses `input.sampleRate`. Output is still bit-identical.
+- `clipCache` mixes buffers (synchronous slices) and promises (stretches), because tempoless clips need slice
+  durations synchronously for layout.
+- No generation counter for overlapping re-runs.
