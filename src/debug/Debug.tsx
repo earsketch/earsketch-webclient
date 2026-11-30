@@ -1,4 +1,4 @@
-// Live window.performance view for debugging audio playback (replaces the curriculum pane on this branch).
+// Live performance view for debugging audio playback (replaces the curriculum pane on this branch).
 // Polls once per second and keeps its own state, so it never causes the DAW or editor to re-render.
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -14,60 +14,50 @@ import * as player from "../audio/player"
 import * as audioLibrary from "../app/audiolibrary"
 import { getClipCacheStats } from "../app/postRun"
 import { Track } from "../types/common"
-import { getBuffers, getCreated, getLastMeasure, getLongTasks, getRunning } from "./debugStats"
+import { getBuffers, getCreated, getLastMeasure, getLiveEffectGraphs, getLongTasks, getRunning } from "./debugStats"
 
 const HISTORY = 60 // samples (seconds)
 const MB = 2 ** 20
 
-interface PlaybackStats { underrunEvents: number, underrunDuration: number, averageLatency: number, maximumLatency: number }
+interface PlaybackStats { underrunEvents: number, underrunDuration: number }
 const getPlaybackStats = (): PlaybackStats | null => (context as any).playbackStats ?? null
 
 interface Sample {
     state: AudioContextState
     underrunsPerSec: number | null
     underrunFraction: number | null
-    underrunTotal: number | null
-    avgLatencyMs: number | null
-    maxLatencyMs: number | null
+    liveGraphs: number
+    graphsNeeded: number
+    clipCacheMB: number
+    clipCacheEntries: number
+    busyPct: number
+    executeMs: number | null
+    postRunMs: number | null
+    // Details
     runningConstant: number
     runningOscillator: number
     runningClips: number
     nodesCreated: number
-    nodesPerSec: number
-    graphTracks: number
-    graphEffects: number
-    graphClips: number
-    dawTracks: number
-    dawClips: number
     bufferLiveMB: number
-    bufferLive: number
-    clipCacheEntries: number
-    clipCacheMB: number
     soundCacheEntries: number
-    transformedEntries: number
     heapMB: number | null
-    busyPct: number
-    longTasks: number
     longTaskMaxMs: number
     fps: number
-    executeMs: number | null
-    postRunMs: number | null
+    dawTracks: number
+    dawClips: number
 }
 
-interface Baseline { time: number, underruns: number, underrunDuration: number, nodes: number }
+interface Baseline { time: number, underruns: number, underrunDuration: number }
 
-function takeSample(prev: Baseline, fps: number, offsets: { underruns: number }): [Sample, Baseline] {
+function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
     const now = window.performance.now()
     const seconds = Math.max((now - prev.time) / 1000, 0.001)
     const stats = getPlaybackStats()
-    const created = getCreated()
-    const nodes = Object.values(created).reduce((a, b) => a + b, 0)
     const running = getRunning()
-    const buffers = getBuffers()
     const clipCache = getClipCacheStats()
-    const soundKeys = Object.keys(audioLibrary.cache.sounds)
-    const graphs = player.getProjectTracks().map(([, track]) => track)
-    const dawTracks = store.getState().daw.tracks
+    const playerTracks = player.getProjectTracks().map(([, track]) => track)
+    const playerEffects = playerTracks.reduce((n, track) => n + Object.keys(track.effects).length, 0)
+    const dawTracks: Track[] = store.getState().daw.tracks
     const longTasks = getLongTasks(5000)
     const memory = (window.performance as any).memory
 
@@ -75,71 +65,70 @@ function takeSample(prev: Baseline, fps: number, offsets: { underruns: number })
         state: context.state,
         underrunsPerSec: stats ? (stats.underrunEvents - prev.underruns) / seconds : null,
         underrunFraction: stats ? (stats.underrunDuration - prev.underrunDuration) / seconds : null,
-        underrunTotal: stats ? stats.underrunEvents - offsets.underruns : null,
-        avgLatencyMs: stats ? stats.averageLatency * 1000 : null,
-        maxLatencyMs: stats ? stats.maximumLatency * 1000 : null,
+        liveGraphs: getLiveEffectGraphs(),
+        // The player holds one graph per play (two while looping: current pass + next pass).
+        graphsNeeded: playerEffects === 0 || dawTracks.length === 0 ? 0 : Math.round(playerTracks.length / dawTracks.length),
+        clipCacheMB: clipCache.bytes / MB,
+        clipCacheEntries: clipCache.entries,
+        busyPct: longTasks.busyFraction * 100,
+        executeMs: getLastMeasure("es:execute"),
+        postRunMs: getLastMeasure("es:postRun"),
         runningConstant: running.ConstantSourceNode ?? 0,
         runningOscillator: running.OscillatorNode ?? 0,
         runningClips: running.AudioBufferSourceNode ?? 0,
-        nodesCreated: nodes,
-        nodesPerSec: (nodes - prev.nodes) / seconds,
-        graphTracks: graphs.length,
-        graphEffects: graphs.reduce((n, track) => n + Object.keys(track.effects).length, 0),
-        graphClips: graphs.reduce((n, track) => n + track.clips.length, 0),
-        dawTracks: Math.max(dawTracks.length - 1, 0), // excluding the mix track
-        dawClips: dawTracks.reduce((n: number, track: Track) => n + track.clips.length, 0),
-        bufferLiveMB: buffers.liveBytes / MB,
-        bufferLive: buffers.live,
-        clipCacheEntries: clipCache.entries,
-        clipCacheMB: clipCache.bytes / MB,
-        soundCacheEntries: soundKeys.length,
-        transformedEntries: soundKeys.filter(key => key.includes("|")).length,
+        nodesCreated: Object.values(getCreated()).reduce((a, b) => a + b, 0),
+        bufferLiveMB: getBuffers().liveBytes / MB,
+        soundCacheEntries: Object.keys(audioLibrary.cache.sounds).length,
         heapMB: memory ? memory.usedJSHeapSize / MB : null,
-        busyPct: longTasks.busyFraction * 100,
-        longTasks: longTasks.count,
         longTaskMaxMs: longTasks.maxMs,
         fps,
-        executeMs: getLastMeasure("es:execute"),
-        postRunMs: getLastMeasure("es:postRun"),
+        dawTracks: Math.max(dawTracks.length - 1, 0), // excluding the mix track
+        dawClips: dawTracks.reduce((n, track) => n + track.clips.length, 0),
     }
-    const next: Baseline = {
-        time: now,
-        underruns: stats?.underrunEvents ?? 0,
-        underrunDuration: stats?.underrunDuration ?? 0,
-        nodes,
-    }
-    return [sample, next]
+    return [sample, { time: now, underruns: stats?.underrunEvents ?? 0, underrunDuration: stats?.underrunDuration ?? 0 }]
 }
 
 type Level = "ok" | "warn" | "bad"
-const LEVEL_CLASSES: { [L in Level]: string } = {
-    ok: "",
+const VALUE_CLASSES: { [L in Level]: string } = {
+    ok: "text-green-700 dark:text-green-400",
     warn: "text-amber-700 dark:text-amber-400",
-    bad: "text-red-600 dark:text-red-400 font-semibold",
+    bad: "text-red-600 dark:text-red-400",
+}
+const BAR_CLASSES: { [L in Level]: string } = {
+    ok: "border-green-600",
+    warn: "border-amber-500",
+    bad: "border-red-600",
 }
 
 const fmt = (value: number | null, digits = 0) => value === null ? "–" : value.toFixed(digits)
 
 const Sparkline = ({ values, label }: { values: number[], label: string }) => {
-    if (values.length < 2) return <div className="h-6" />
+    if (values.length < 2) return null
     const max = Math.max(...values, 1)
-    const points = values.map((v, i) => `${(i / (HISTORY - 1)) * 100},${24 - (v / max) * 22 - 1}`).join(" ")
-    return <svg viewBox="0 0 100 24" preserveAspectRatio="none" className="w-full h-6 text-blue-500" role="img" aria-label={label}>
+    const points = values.map((v, i) => `${(i / (HISTORY - 1)) * 100},${20 - (v / max) * 18 - 1}`).join(" ")
+    return <svg viewBox="0 0 100 20" preserveAspectRatio="none" className="w-full h-5 mt-1 text-gray-500" role="img" aria-label={label}>
         <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
     </svg>
 }
 
-const Row = ({ label, value, level = "ok", title }: { label: string, value: string, level?: Level, title?: string }) =>
-    <div className="flex justify-between gap-2 py-0.5" title={title}>
-        <span className="text-gray-700 dark:text-gray-300 truncate">{label}</span>
-        <span className={"font-mono tabular-nums whitespace-nowrap " + LEVEL_CLASSES[level]}>{value}</span>
-    </div>
-
-const Section = ({ title, children }: { title: string, children: React.ReactNode }) =>
-    <section className="px-3 py-2 border-b border-gray-300 dark:border-gray-700">
-        <h3 className="text-xs font-semibold tracking-wide uppercase text-gray-600 dark:text-gray-400 mb-1">{title}</h3>
+const Stat = ({ label, value, detail, help, level, children }: {
+    label: string, value: string, detail?: string, help: string, level: Level, children?: React.ReactNode
+}) =>
+    <section className={"px-3 py-2.5 border-l-4 border-b border-b-gray-200 dark:border-b-gray-700 " + BAR_CLASSES[level]}>
+        <div className="flex items-baseline justify-between gap-2">
+            <h3 className="font-semibold">{label}</h3>
+            <span className={"font-mono text-lg tabular-nums whitespace-nowrap " + VALUE_CLASSES[level]}>{value}</span>
+        </div>
+        {detail && <div className="text-xs font-mono text-gray-600 dark:text-gray-400 text-right">{detail}</div>}
         {children}
+        <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">{help}</p>
     </section>
+
+const DetailRow = ({ label, value }: { label: string, value: string }) =>
+    <div className="flex justify-between gap-2">
+        <span className="text-gray-700 dark:text-gray-300">{label}</span>
+        <span className="font-mono tabular-nums">{value}</span>
+    </div>
 
 export const Debug = () => {
     const { t } = useTranslation()
@@ -149,7 +138,6 @@ export const Debug = () => {
     const [copied, setCopied] = useState(false)
     const frames = useRef(0)
     const baseline = useRef<Baseline | null>(null)
-    const offsets = useRef({ underruns: 0 })
 
     useEffect(() => {
         let raf = 0
@@ -161,18 +149,12 @@ export const Debug = () => {
         const interval = window.setInterval(() => {
             if (baseline.current === null) {
                 const stats = getPlaybackStats()
-                baseline.current = {
-                    time: window.performance.now(),
-                    underruns: stats?.underrunEvents ?? 0,
-                    underrunDuration: stats?.underrunDuration ?? 0,
-                    nodes: Object.values(getCreated()).reduce((a, b) => a + b, 0),
-                }
-                offsets.current.underruns = baseline.current.underruns
+                baseline.current = { time: window.performance.now(), underruns: stats?.underrunEvents ?? 0, underrunDuration: stats?.underrunDuration ?? 0 }
                 return
             }
             const fps = frames.current / ((window.performance.now() - baseline.current.time) / 1000)
             frames.current = 0
-            const [sample, next] = takeSample(baseline.current, fps, offsets.current)
+            const [sample, next] = takeSample(baseline.current, fps)
             baseline.current = next
             setHistory(h => [...h.slice(-(HISTORY - 1)), sample])
         }, 1000)
@@ -181,11 +163,6 @@ export const Debug = () => {
             window.clearInterval(interval)
         }
     }, [])
-
-    const reset = () => {
-        offsets.current.underruns = getPlaybackStats()?.underrunEvents ?? 0
-        setHistory(h => h.slice(-1))
-    }
 
     const copySnapshot = async () => {
         const latest = history[history.length - 1]
@@ -202,62 +179,64 @@ export const Debug = () => {
     const s = history[history.length - 1]
     const series = (key: keyof Sample) => history.map(sample => (sample[key] as number | null) ?? 0)
 
+    let audio: { level: Level, value: string, detail?: string } = { level: "ok", value: "–" }
+    if (s) {
+        if (s.state !== "running") {
+            audio = { level: "warn", value: s.state }
+        } else if (s.underrunFraction === null) {
+            audio = { level: "ok", value: t("debug.notMeasured") }
+        } else {
+            const pct = Math.min(s.underrunFraction * 100, 100) // can exceed 100 slightly from sampling jitter
+            audio = {
+                level: pct >= 90 ? "bad" : pct >= 1 ? "warn" : "ok",
+                value: pct >= 90 ? t("debug.audioSilent") : pct >= 1 ? t("debug.audioCrackling") : t("debug.audioOk"),
+                detail: t("debug.dropouts", { perSec: fmt(s.underrunsPerSec), pct: fmt(pct) }),
+            }
+        }
+    }
+
     return <>
         <div dir={currentLocale.direction} className={`h-full flex flex-col text-sm bg-white text-black dark:bg-gray-900 dark:text-white ${paneIsOpen ? "" : "hidden"}`}>
             <TitleBar isCurriculumPane={false} showActions={false} title={t("debug.title")} closeTitle={t("debug.close")} />
-            <div className="flex gap-2 px-3 py-2 border-b border-gray-300 dark:border-gray-700">
-                <button type="button" className="px-2 py-0.5 rounded border border-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800" onClick={reset}>
-                    {t("debug.reset")}
-                </button>
-                <button type="button" className="px-2 py-0.5 rounded border border-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800" onClick={copySnapshot}>
-                    {copied ? t("debug.copied") : t("debug.copySnapshot")}
-                </button>
-            </div>
             {!s
                 ? <p className="p-3 text-gray-600 dark:text-gray-400">{t("debug.collecting")}</p>
                 : <div className="overflow-y-auto grow">
-                    <Section title={t("debug.audioThread")}>
-                        <Row label={t("debug.contextState")} value={s.state} level={s.state === "running" ? "ok" : "bad"} />
-                        {s.underrunsPerSec === null
-                            ? <Row label={t("debug.underrunsPerSec")} value={t("debug.notSupported")} />
-                            : <>
-                                <Row label={t("debug.underrunsPerSec")} value={fmt(s.underrunsPerSec)} level={s.underrunsPerSec > 0 ? "bad" : "ok"} title={t("debug.underrunsHelp")} />
-                                <Sparkline values={series("underrunsPerSec")} label={t("debug.underrunsPerSec")} />
-                                <Row label={t("debug.timeInUnderrun")} value={fmt((s.underrunFraction ?? 0) * 100) + "%"} level={(s.underrunFraction ?? 0) > 0.01 ? "bad" : "ok"} />
-                                <Row label={t("debug.underrunTotal")} value={fmt(s.underrunTotal)} />
-                                <Row label={t("debug.latency")} value={`${fmt(s.avgLatencyMs, 1)} / ${fmt(s.maxLatencyMs, 1)} ms`} />
-                            </>}
-                    </Section>
+                    <Stat label={t("debug.audio")} value={audio.value} detail={audio.detail} level={audio.level} help={t("debug.audioHelp")}>
+                        <Sparkline values={series("underrunFraction")} label={t("debug.audio")} />
+                    </Stat>
+                    <Stat label={t("debug.effectGraphs")} value={String(s.liveGraphs)}
+                        detail={t("debug.effectGraphsNeeded", { count: s.graphsNeeded })}
+                        level={s.liveGraphs > s.graphsNeeded ? "bad" : "ok"} help={t("debug.effectGraphsHelp")}>
+                        <Sparkline values={series("liveGraphs")} label={t("debug.effectGraphs")} />
+                    </Stat>
+                    <Stat label={t("debug.sliceCache")} value={`${fmt(s.clipCacheMB)} MB`}
+                        detail={t("debug.sliceCacheEntries", { count: s.clipCacheEntries })}
+                        level={s.clipCacheMB > 300 ? "bad" : s.clipCacheMB > 100 ? "warn" : "ok"} help={t("debug.sliceCacheHelp")} />
+                    <Stat label={t("debug.uiBusy")} value={`${fmt(s.busyPct)}%`}
+                        level={s.busyPct > 50 ? "bad" : s.busyPct > 20 ? "warn" : "ok"} help={t("debug.uiBusyHelp")} />
+                    <Stat label={t("debug.lastRun")}
+                        value={s.executeMs === null ? "–" : `${fmt((s.executeMs + (s.postRunMs ?? 0)) / 1000, 1)} s`}
+                        detail={s.executeMs === null ? undefined : t("debug.lastRunSplit", { script: fmt(s.executeMs), prep: fmt(s.postRunMs) })}
+                        level={s.executeMs !== null && s.executeMs + (s.postRunMs ?? 0) > 1000 ? "warn" : "ok"} help={t("debug.lastRunHelp")} />
 
-                    <Section title={t("debug.audioGraph")}>
-                        <Row label={t("debug.runningConstant")} value={String(s.runningConstant)} title={t("debug.runningConstantHelp")} />
-                        <Sparkline values={series("runningConstant")} label={t("debug.runningConstant")} />
-                        <Row label={t("debug.runningOscillator")} value={String(s.runningOscillator)} />
-                        <Row label={t("debug.runningClips")} value={String(s.runningClips)} />
-                        <Row label={t("debug.playerGraphs")} value={`${s.graphTracks} / ${s.graphEffects} / ${s.graphClips}`} title={t("debug.playerGraphsHelp")} />
-                        <Row label={t("debug.nodesCreated")} value={`${s.nodesCreated} (+${fmt(s.nodesPerSec)}/s)`} />
-                    </Section>
-
-                    <Section title={t("debug.memory")}>
-                        <Row label={t("debug.liveBuffers")} value={`${fmt(s.bufferLiveMB, 1)} MB (${s.bufferLive})`} title={t("debug.liveBuffersHelp")} />
-                        <Sparkline values={series("bufferLiveMB")} label={t("debug.liveBuffers")} />
-                        <Row label={t("debug.clipCache")} value={`${fmt(s.clipCacheMB, 1)} MB (${s.clipCacheEntries})`} />
-                        <Row label={t("debug.soundCache")} value={`${s.soundCacheEntries} (${s.transformedEntries})`} title={t("debug.soundCacheHelp")} />
-                        <Row label={t("debug.jsHeap")} value={s.heapMB === null ? t("debug.notSupported") : `${fmt(s.heapMB, 1)} MB`} />
-                    </Section>
-
-                    <Section title={t("debug.mainThread")}>
-                        <Row label={t("debug.busy")} value={fmt(s.busyPct) + "%"} level={s.busyPct > 50 ? "bad" : s.busyPct > 20 ? "warn" : "ok"} title={t("debug.busyHelp")} />
-                        <Sparkline values={series("busyPct")} label={t("debug.busy")} />
-                        <Row label={t("debug.longTasks")} value={`${s.longTasks} (${t("debug.max")} ${fmt(s.longTaskMaxMs)} ms)`} />
-                        <Row label={t("debug.fps")} value={fmt(s.fps)} level={s.fps < 30 ? "warn" : "ok"} />
-                    </Section>
-
-                    <Section title={t("debug.lastRun")}>
-                        <Row label={t("debug.execute")} value={s.executeMs === null ? "–" : `${fmt(s.executeMs)} ms`} />
-                        <Row label={t("debug.postRun")} value={s.postRunMs === null ? "–" : `${fmt(s.postRunMs)} ms`} />
-                        <Row label={t("debug.dawContents")} value={`${s.dawTracks} / ${s.dawClips}`} />
-                    </Section>
+                    <details className="px-3 py-2">
+                        <summary className="cursor-pointer text-gray-700 dark:text-gray-300">{t("debug.details")}</summary>
+                        <div className="mt-2 grid gap-0.5 text-xs">
+                            <DetailRow label="ConstantSourceNodes" value={String(s.runningConstant)} />
+                            <DetailRow label="OscillatorNodes" value={String(s.runningOscillator)} />
+                            <DetailRow label="AudioBufferSourceNodes" value={String(s.runningClips)} />
+                            <DetailRow label={t("debug.nodesCreated")} value={String(s.nodesCreated)} />
+                            <DetailRow label={t("debug.liveBuffers")} value={`${fmt(s.bufferLiveMB, 1)} MB`} />
+                            <DetailRow label={t("debug.soundCache")} value={String(s.soundCacheEntries)} />
+                            <DetailRow label={t("debug.jsHeap")} value={s.heapMB === null ? "–" : `${fmt(s.heapMB)} MB`} />
+                            <DetailRow label={t("debug.longestTask")} value={`${fmt(s.longTaskMaxMs)} ms`} />
+                            <DetailRow label={t("debug.fps")} value={fmt(s.fps)} />
+                            <DetailRow label={t("debug.dawContents")} value={`${s.dawTracks} / ${s.dawClips}`} />
+                        </div>
+                        <button type="button" className="mt-2 px-2 py-0.5 rounded border border-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800" onClick={copySnapshot}>
+                            {copied ? t("debug.copied") : t("debug.copySnapshot")}
+                        </button>
+                    </details>
                 </div>}
         </div>
         {!paneIsOpen && <Collapsed title={t("debug.title").toLocaleUpperCase()} position="east" />}

@@ -286,3 +286,54 @@ Clip sources stay bounded (about the clips in the current + upcoming graphs) and
 **they don't leak**, so the original conclusion holds and is now measured. Only effect sources leak. The
 player itself references just 2 graphs (42 tracks = 2 x 21); the leaked graphs are unreferenced but still
 running.
+
+## 2026-11-30: Simplified Debug panel; instrumentation overhead; corrections
+
+### Panel reduced to five stats
+
+Each stat has a status color and a one-line explanation; raw counters moved into a collapsed "Details":
+
+| Stat | What it means | Problem it tracks |
+|---|---|---|
+| **Audio**: OK / Crackling / Silent, with dropouts/s and % of time | underruns from `playbackStats` | audio-thread overload |
+| **Effect graphs running** vs. "player needs N" | live effect graphs, counted by grouping `ConstantSourceNode`s started in the same task (each `player.play()` builds a graph synchronously); N = graphs the player references | 1 (leak), 4 (loop doubling) |
+| **Slice cache** MB / slices | `clipCache` size | 3 |
+| **Page busy** % | main-thread long tasks over the last 5 s | 5 |
+| **Last run** s, with script vs. audio prep | `es:execute` / `es:postRun` measures | 4 |
+
+Verified in a dedicated session (`claude-earsketch-perf`, no `instrument.js`), `stress.py` 20 reverb tracks,
+loop on, re-run every ~4 s:
+
+| after | Audio | Effect graphs running (needed) | Slice cache |
+|---|---|---|---|
+| play | OK, 0 dropouts/s | 2 (2) | 19 MB, 186 slices |
+| re-run 1 | Silent, 187/s | 4 (2) | 35 MB |
+| re-run 4 | Silent, 193/s | 10 (2) | 72 MB, 701 slices |
+| paused | Silent, 185/s | 10 (0) | 72 MB |
+
+Each re-run leaks **two** graphs (the new current pass plus its pre-built next pass), and four live graphs of 20
+reverbs (80 reverbs) is past the single-play limit, so the first re-run already goes silent.
+
+### Instrumentation overhead
+
+- **Audio thread:** `debugStats.ts` adds no audio nodes; it only wraps constructors and `start()` on the
+  main thread, so it adds no audio-thread work. (`instrument.js`, Playwright only, adds one `AnalyserNode` tap.)
+- **Main thread:** CPU profile, 10 s of looping playback with the panel open: everything under
+  `src/debug/` (sampling, rendering, frame counter, counter bumps in wrapped `start()`) = **40 ms, ~0.4%**.
+- Underruns seen in the panel come from the leaked graphs, not from the instrumentation.
+
+### Corrections and environment notes
+
+- **Seeded `stress.py` is not deterministic.** `selectRandomFile` uses JS `Math.random()`
+  (`src/api/passthrough.ts`), which Python's `seed()` doesn't affect, so each run picks different sounds. The
+  slice cache grows with `stress.py` too (186 -> 701 slices over 4 re-runs). The earlier statement that
+  "`stress.py` didn't show this because it's seeded" was wrong. The per-effect measurements are
+  unaffected in kind but carry some run-to-run variation from sound choice. Separately, students may expect
+  `seed()` to make `selectRandomFile` repeatable.
+- **Session collision (results discarded).** From ~2:03 PM another Claude session drove the same
+  `playwright-cli` session (`claude-earsketch`) and ran its own dev server on :8890 from a worktree under
+  `.claude/worktrees/`. That worktree also made Vite (watching the whole repo) clear its dependency cache
+  and serve mismatched React chunks. An attempted A/B of 60-reverb dropouts with/without `instrument.js` and a
+  first panel profile from that window were invalid and are not reported. Mitigations: dedicated
+  session name, check `location.href`, and run Vite with `.claude/` excluded from watching
+  (a wrapper config with `server.watch.ignored: ["**/.claude/**"]`).

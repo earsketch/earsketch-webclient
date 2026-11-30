@@ -1,7 +1,9 @@
-// Lightweight window.performance instrumentation for the Debug panel.
+// Lightweight performance instrumentation for the Debug panel.
 // Installed on import (before any playback), it wraps Web Audio constructors and scheduling to count nodes,
-// running sources, and AudioBuffers, and observes main-thread long tasks.
-// See tests/manual/audio-window.performance/ for the experiments these numbers come from.
+// running sources, live effect graphs, and AudioBuffers, and observes main-thread long tasks.
+// It adds no audio nodes, so it costs nothing on the audio thread; main-thread cost is a counter bump
+// per node created/started.
+// See tests/manual/audio-performance/ for the experiments these numbers come from.
 
 export interface BufferStats {
     created: number
@@ -14,6 +16,13 @@ const created: { [type: string]: number } = {}
 const running: { [type: string]: number } = {}
 const buffers: BufferStats = { created: 0, createdBytes: 0, live: 0, liveBytes: 0 }
 const longTasks: { start: number, duration: number }[] = []
+
+// Effect graphs: every effect parameter starts ConstantSourceNodes as the graph is built, and the player
+// builds a whole project graph synchronously. So ConstantSourceNodes started in the same task belong to one
+// graph. A graph counts as alive until all of its sources have ended (leaked graphs never end).
+interface GraphGroup { running: number }
+const graphs = new Set<GraphGroup>()
+let currentGraph: GraphGroup | null = null
 
 const bump = (counts: { [type: string]: number }, key: string, delta = 1) => {
     counts[key] = (counts[key] ?? 0) + delta
@@ -74,7 +83,20 @@ function install() {
             p.start = function (this: AudioScheduledSourceNode, ...args: any[]) {
                 const type = this.constructor.name
                 bump(running, type)
-                this.addEventListener("ended", () => bump(running, type, -1), { once: true })
+                let graph: GraphGroup | null = null
+                if (type === "ConstantSourceNode") {
+                    if (currentGraph === null) {
+                        currentGraph = { running: 0 }
+                        graphs.add(currentGraph)
+                        window.queueMicrotask(() => { currentGraph = null })
+                    }
+                    graph = currentGraph
+                    graph.running++
+                }
+                this.addEventListener("ended", () => {
+                    bump(running, type, -1)
+                    if (graph && --graph.running === 0) graphs.delete(graph)
+                }, { once: true })
                 return realStart.apply(this, args)
             }
             return // only the nearest owner runs for instances of this type
@@ -133,6 +155,8 @@ install()
 export const getCreated = () => ({ ...created })
 export const getRunning = () => ({ ...running })
 export const getBuffers = (): BufferStats => ({ ...buffers })
+// Effect graphs whose parameter sources are still running (including leaked ones).
+export const getLiveEffectGraphs = () => graphs.size
 
 // Main-thread long tasks over the last `windowMs`.
 export function getLongTasks(windowMs: number) {
