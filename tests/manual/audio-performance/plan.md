@@ -59,14 +59,14 @@ additional problems (slice memory, DAW re-render, loop-mode graph doubling). See
    - `Effect.destroy()` stops every `ConstantSourceNode`/`OscillatorNode` it started and disconnects its
      nodes; `clearAudioGraph` and `pause()` call it. Reuse (step 2) needs this anyway for chains that are
      removed or replaced.
-   - `clipCache` (`postRun.ts`): after each run, drop entries the run didn't use (mark and sweep), so
-     unchanged slices still skip re-slicing and time-stretching. Check the `createAudioSlice` cache
-     (`audioLibrary.cache.sounds`) too.
+   - `clipCache` (`postRun.ts`): byte-budgeted LRU with the current run's entries pinned (option 3 in
+     "Design: slice clip cache" below). Check the `createAudioSlice` cache (`audioLibrary.cache.sounds`) too.
 2. **Effect chain reuse** (removes the loop-mode doubling and per-pass rebuilds). Design below.
 3. **DAW re-render:** move `playPosition` out of the root `DAW` component; memoize `Track`/`Clip`.
 4. **Effect cost quick wins:** plain values for unautomated params, build only the chorus voices used,
    fix `DelayNode` max delay time.
-5. **Profile the run freeze** before planning a fix.
+5. **Profile the run freeze** before planning a fix. If time-stretching dominates, option 4 in
+   "Design: slice clip cache" addresses both the freeze and slice memory.
 6. Later, as needed: full effect param redesign (bypass), reverb rewrite, recovering a broken
    context without reload, lookahead clip scheduling.
 
@@ -156,3 +156,72 @@ Open: whether a seek should fade the output briefly to cut tails.
 If reuse proves too risky, build the next loop pass's graph just-in-time (~0.3–0.5 s before the
 boundary) instead of a whole pass early. That keeps today's fresh-graph behavior, shrinks the doubling
 to a brief overlap, and is a small change in `player.ts`, but every loop pass still rebuilds its nodes.
+
+## Design: slice clip cache
+
+### The caches today
+
+| Cache | Where | Key | Holds | Cleared |
+|---|---|---|---|---|
+| Sound cache | `audioLibrary.cache.sounds` (`src/app/audiolibrary.ts`) | sound constant | metadata + full decoded `AudioBuffer` per downloaded sound; also `createAudioSlice`/`createAudioStretch` results (`NAME\|SLICE...`, `NAME\|STRETCH...`) | `clearCache()`: login and sound upload only |
+| Clip cache | `clipCache` (`src/app/postRun.ts`) | `[filekey, start, end]`, plus tempo-map points for stretched clips | derived per-clip buffers: slice copy and/or time-stretched copy, with fades (`applyEnvelope`) | never |
+| HTTP cache | browser | URL | compressed audio files | browser |
+
+During a run, `loadBuffers` gets full decoded sounds from the sound cache, and `fixClip` slices and
+time-stretches from those into new buffers stored in `clipCache`. Evicting a `clipCache` entry never causes
+a re-download; a miss only re-slices and re-stretches from memory, at about the cost of a cold run
+(~1 s per 500 stretched slices in experiment 3). The sound cache grows with the number of *distinct sounds*
+(a few MB each), which is far slower and wasn't a problem in the experiments.
+
+`clipCache` grows by one entry per distinct slice and is the source of the experiment 3 leak
+(`makeBeatSlice` reaches it via `insertMediaSection`).
+
+### Thrashing under live coding
+
+With "keep only the clips used by the last run":
+
+| Pattern | Result |
+|---|---|
+| Small edits, most clips unchanged | hits (common case) |
+| A -> B -> A toggling (comment a section out/in, swap beat strings) | misses on every switch |
+| Switching scripts/tabs and back | misses |
+| Unseeded random slice points | always misses, under any policy; bounding memory is what matters |
+
+A miss costs no more than a cold run, so thrashing makes runs slower but never breaks anything. A/B
+toggling is a common live-coding habit, though, so a plain sweep would cause regular cold runs.
+
+### Options
+
+1. **Keep only the last run's entries (mark and sweep).** ~10 lines. Small memory footprint; toggling
+   thrashes.
+2. **Keep the last N runs (N = 2-3).** Covers A/B toggling; memory up to N x one run's slices
+   (~280 MB for N = 3 in the unseeded stress test).
+3. **Byte-budgeted LRU, current run pinned.** Never evict entries the current run uses. Evict the
+   least-recently-used remaining entries once total bytes exceed a budget (e.g. 100-200 MB, possibly lower
+   on low-memory devices via `navigator.deviceMemory`, which only Chrome-based browsers provide). A `Map`
+   keeps insertion order, so a hit is `delete` + `set` to move the entry to the end. ~40 lines.
+   Handles toggling, and memory has a hard limit.
+4. **Change the cache granularity.** Today every slice gets its own cache entry (500 random slices =
+   500 stretches, 500 entries). Instead:
+   - Cache the **time-stretched whole sound**, keyed by sound + tempo. That's the expensive step, and entries
+     scale with distinct sounds rather than slices.
+   - Cut slices from it on every run without caching them: a fast memory copy, or play straight from the
+     stretched buffer with `start(when, offset, duration)` plus a short gain envelope for the fades.
+
+   Random slice points then almost always hit (2,000 `makeBeatSlice` slices of one loop = one stretch).
+   This likely also shrinks the run freeze (problem 4) if stretching dominates it.
+   Caveats:
+   - Output changes slightly. Kali (WSOLA, `src/app/timestretch.ts`) warms up per call and handles
+     edges differently, so stretch-then-slice is not sample-identical to slice-then-stretch. It may sound
+     better (no stretch artifacts at slice edges), but needs a listening check and team agreement.
+   - With a variable tempo map, a stretch depends on where the clip lands, so a whole-sound stretch can't
+     be shared. Keep the current per-slice path there; constant tempo is the common case.
+
+### Decision
+
+- **Now:** option 3, shipped with the teardown fix. It doesn't change the audio. Verify with the
+  experiment 3 recipe: live buffer MB should level off at roughly the budget plus the current run's slices.
+- **Next:** profile a run (problem 4). If stretching dominates, adopt option 4; option 3's budget then
+  applies to the much smaller set of stretched whole sounds.
+- **Unknown:** how often real students re-run with toggled sections. Anonymized script histories
+  would show re-run patterns and help set the budget.
