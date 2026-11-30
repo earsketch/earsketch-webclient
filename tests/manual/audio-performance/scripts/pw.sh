@@ -3,7 +3,8 @@
 # Usage: source pw.sh; es_open; es_load path/to/script.py [KEY=VALUE ...]; es_run; es_play; es_probe
 # Overrides like TRACKS=40 replace the matching top-level assignment in the script.
 SESSION=${SESSION:-claude-earsketch}
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Works when sourced from bash or zsh (from the repo root).
+if [ -n "${BASH_SOURCE[0]}" ]; then DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; else DIR="$PWD/tests/manual/audio-performance/scripts"; fi
 pw() { playwright-cli -s="$SESSION" "$@"; }
 
 # Open a headed browser with instrumentation injected and load the app.
@@ -50,3 +51,61 @@ es_loop_on() {
 
 # Print a one-line JSON probe of the audio state.
 es_probe() { pw --raw eval "JSON.stringify(window.__es.probe())"; }
+
+# Reload the app (fresh AudioContext, no leaked graphs) and dismiss the tour if shown.
+es_reload() {
+    pw goto "${ES_URL:-http://localhost:8889/}" >/dev/null
+    pw run-code "async page => {
+        await page.locator('.cm-content').waitFor()
+        const close = page.getByRole('button', { name: 'Close tour' })
+        if (await close.isVisible().catch(() => false)) await close.click()
+    }" >/dev/null
+}
+
+# Underrun rate and render-quantum stats over N seconds (default 5) of whatever is currently playing.
+es_rate() {
+    pw --raw eval "(async () => {
+        const c = window.__es.ctx
+        const s0 = c.playbackStats, u0 = s0.underrunEvents, d0 = s0.underrunDuration, p = performance.now()
+        await new Promise(r => setTimeout(r, ${1:-5} * 1000))
+        const sec = (performance.now() - p) / 1000, s = c.playbackStats
+        return JSON.stringify({ underrunsPerSec: +((s.underrunEvents - u0) / sec).toFixed(1),
+            underrunFraction: +((s.underrunDuration - d0) / sec).toFixed(3),
+            runningCSN: window.__es.sourcesRunning.ConstantSourceNode || 0 })
+    })()"
+}
+
+# Fresh single-play measurement: es_measure KEY=VALUE ... (overrides for stress.py)
+es_measure() {
+    es_reload
+    es_load "$DIR/stress.py" "$@" >/dev/null
+    es_run >/dev/null
+    es_play
+    sleep 2
+    es_rate 5
+    es_pause
+}
+
+# Offline render timing through the app's own modules (served by Vite):
+# es_offline KEY=VALUE ... -> {renderMs, audioSec, xRealtime} for stress.py with overrides.
+# Run after es_reload so leaked real-time graphs don't compete for CPU.
+es_offline() {
+    local code
+    code=$(cat "$DIR/stress.py")
+    for kv in "$@"; do
+        local k=${kv%%=*} v=${kv#*=}
+        code=$(printf '%s' "$code" | sed -E "s/^$k = .*/$k = $v/")
+    done
+    local json
+    json=$(printf '%s' "$code" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.stringify(s)))')
+    pw --raw eval "(async () => {
+        const runner = await import('/src/app/runner.ts')
+        const renderer = await import('/src/audio/renderer.ts')
+        const result = await runner.run('python', $json)
+        const t0 = performance.now()
+        const buf = await renderer.renderBuffer(result)
+        const renderMs = performance.now() - t0
+        return JSON.stringify({ renderMs: Math.round(renderMs), audioSec: +buf.duration.toFixed(2),
+            xRealtime: +(buf.duration / (renderMs / 1000)).toFixed(1) })
+    })()"
+}
