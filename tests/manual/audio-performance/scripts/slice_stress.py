@@ -6,7 +6,8 @@ from random import *
 SEED = None
 if SEED is not None:
     seed(SEED)
-setTempo(80)
+TEMPO = 80        # 140 matches the DUBSTEP_140 sounds, so no time-stretching happens
+setTempo(TEMPO)
 
 MODE = "SECTION"  # SECTION (insertMediaSection) | BEATSLICE (makeBeatSlice) | BOTH
 TRACKS = 8

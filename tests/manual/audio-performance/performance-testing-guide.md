@@ -65,6 +65,21 @@ On the dev server, `import()` in the console returns the **same module instances
 (verified: the imported `AudioContext` is the app's live context). You can inspect and drive real
 app state without changing any code.
 
+> **Gotcha: hot reload creates second copies.** After Vite hot-reloads a module (any save under `src/`),
+> the app imports it as `/src/...?t=<timestamp>`, even after a page reload, until the dev server restarts.
+> A console `import("/src/app/runner.ts")` then loads a separate copy with its own state. For example,
+> `runner.run` fails with "Called getSourceLines() outside of script execution". Restart the dev server
+> (or avoid saving `src/` files) before using these snippets, or import the URL the app actually loaded:
+>
+> ```js
+> const appImport = path => import(performance.getEntriesByType("resource")
+>     .map(e => e.name).find(n => new URL(n).pathname === path) ?? path)
+> const runner = await appImport("/src/app/runner.ts")
+> ```
+>
+> (Resource timing keeps only a limited number of entries by default, so the fallback to the plain path
+> may still apply. Check `ctx === window.__es.ctx` or similar where you can.)
+
 ### Get the AudioContext and check its state
 
 ```js
@@ -286,8 +301,8 @@ the time inside the `Clip` component (`src/daw/DAW.tsx`), because the root `DAW`
 
 ## 6. Profiling the script run process
 
-Not investigated in depth yet. Measured so far: a run with 500 slices blocks the page ~1 s (one long task),
-but nothing has profiled where that time goes. Here is how to start.
+Experiment 5 (`process.md`) profiled a slice-heavy run: time-stretching dominated. This section covers
+how to profile a run yourself.
 
 ### Record a run
 
@@ -320,6 +335,24 @@ performance.measure("es:postRun", "es:run:executed", "es:run:postRun")
 // then, from the console or a test:
 performance.getEntriesByType("measure").filter(m => m.name.startsWith("es:")).map(m => [m.name, m.duration.toFixed(0)])
 ```
+
+### Attribute run time by category (CPU profile)
+
+`scripts/profile-run.js` profiles one click of Run through CDP and reports inclusive milliseconds for
+Skulpt, passthrough API calls, `postRun`, slicing, time-stretching (and Kali within it), fades, DAW
+components, React, and GC:
+
+```bash
+source tests/manual/audio-performance/scripts/pw.sh
+es_load "$DIR/slice_stress.py" SECTIONS=500 MEASURES=4 TEMPO=80
+es_run    # warm-up: downloads/decodes sounds
+pw --raw run-code --filename="$DIR/profile-run.js"
+```
+
+Measured (Nov 2026, 500 slices): time-stretching ~500 ms of ~1170 ms busy at 80 BPM, slicing ~10 ms,
+Skulpt ~320 ms. At `TEMPO=140` (matches the sounds, so nothing is stretched) the run drops to ~610 ms. Manually,
+the same breakdown comes from a Performance panel recording: Bottom-Up, then search for `timestretch`,
+`sliceAudioBuffer`, and `fixClips`.
 
 ### Quick console timing today
 

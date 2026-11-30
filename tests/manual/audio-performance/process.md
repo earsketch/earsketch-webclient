@@ -191,3 +191,63 @@ Setup: fresh page, `stress.py` with `TRACKS=40`, `EFFECT="REVERB"`, single run (
 The idle upcoming graph costs about as much audio-thread time as the playing one, so loop mode halves the
 effect capacity even before any leak. This is separate from the leak and would remain after a
 `destroy()`-only fix. It supports reusing effect chains across loop passes instead of rebuilding them.
+
+## 2026-11-30: Experiment 5, where run time goes (time-stretch vs. slicing)
+
+### 5a. CPU profile of one Run
+
+`scripts/profile-run.js` (run with `playwright-cli run-code --filename=...`) CPU-profiles one click of Run via
+CDP at 100 us sampling and attributes samples to categories by call stack (inclusive, so categories nest).
+Script: `slice_stress.py`, `MODE="SECTION"`, `SECTIONS=500`, `MEASURES=4`, unseeded (every run is a cold
+`clipCache`), sound cache warm. `TEMPO=140` matches the `DUBSTEP_140` sounds, so nothing is time-stretched.
+Three runs each:
+
+| per run (ms) | TEMPO=80 (stretching) | TEMPO=140 (no stretching) |
+|---|---|---|
+| main thread busy | 1118-1246 (avg ~1170) | 602-633 (avg ~613) |
+| time-stretch (`timestretch*`) | 469-563 (avg ~503) | 0 |
+| of which Kali (WSOLA) | 373-447 | 0 |
+| of which tempo map lookups | ~10 | 0 |
+| slicing (`sliceAudioBuffer`) | 10-13 | 8-10 |
+| fades (`applyEnvelope`) | 2 | 1-2 |
+| Skulpt (script execution, incl. API calls) | ~321 | ~323 |
+| DAW components / React | ~89 / ~169 | ~86 / ~164 |
+
+(One 80 BPM profile reported `fixClips` = 0 while `postRun` and the stretch numbers were normal. Probably
+a sampling or inlining artifact, so ignore that column for that run.)
+
+- **Time-stretching is ~43% of a run's CPU and ~1 ms per slice, about 50x the cost of slicing.**
+  Slicing and fades are negligible.
+- Without stretching, script execution (Skulpt) is the largest cost (~320 ms for 1000 API calls) and
+  React/DAW rendering is next.
+
+### 5b. Whole-sound vs. per-slice stretching (option 4 estimate)
+
+Console micro-benchmark with `timestretchBuffer` (`src/app/timestretch.ts`): the 6 distinct source sounds
+from the run vs. 500 slices drawn with `slice_stress.py`'s distribution (start in [1, 3) measures, length
+0.0625-0.3125 measures), target tempo 80, three alternating rounds:
+
+| | audio stretched | time |
+|---|---|---|
+| per-slice (today) | 500 slices, 161.9 s total | 499-564 ms |
+| whole sounds (option 4) | 6 sounds, 20.6 s total | 166-176 ms |
+| slice copies alone | | 6-10 ms |
+
+- With option 4, the first run would stretch ~170 ms instead of ~520 ms. Re-runs with new random
+  slice points would hit the cache (keyed by sound + tempo), leaving only ~10 ms of copying. Estimated run
+  CPU drops from ~1170 ms to ~620 ms per re-run (the 140 BPM figure).
+- Per second of audio, whole-sound stretching costs ~2.6x more (~8.3 vs ~3.2 ms/s). Not investigated;
+  possibly Kali scales worse than linearly with input length. So for scripts that take a short slice from
+  each of many long sounds, a whole-sound stretch could cost more on the first run. A hybrid (stretch the
+  whole sound only when its slices cover enough of it, or on second use) avoids that.
+- Stretched whole sounds are small: these 6 at 80 BPM are ~12 MB total.
+
+### Notes
+
+- Open: the DAW showed 138 clips after this script, while buffer counts in experiment 3 imply all 500
+  sections are sliced and stretched. Check whether clips that end up overlapped are processed for nothing.
+- Console `import()` gotcha found here: after Vite hot-reloads a module (any `src` save), the app imports
+  it as `/src/...?t=<timestamp>`, even after a page reload, until the dev server restarts. A console
+  `import("/src/app/runner.ts")` then loads a **second copy**, and `runner.run` fails with
+  "Called getSourceLines() outside of script execution". 5b read clips from the Redux store instead.
+  Documented in the testing guide.
