@@ -65,8 +65,9 @@ additional problems (slice memory, DAW re-render, loop-mode graph doubling). See
 3. **DAW re-render:** move `playPosition` out of the root `DAW` component; memoize `Track`/`Clip`.
 4. **Effect cost quick wins:** plain values for unautomated params, build only the chorus voices used,
    fix `DelayNode` max delay time.
-5. **Profile the run freeze** before planning a fix. If time-stretching dominates, option 4 in
-   "Design: slice clip cache" addresses both the freeze and slice memory.
+5. **Whole-sound time-stretch cache** (option 4 in "Design: slice clip cache"). Experiment 5 found that
+   time-stretching is ~43% of a slice-heavy run's CPU (~500 of ~1170 ms for 500 slices); slicing is ~10 ms.
+   This fixes most of the run freeze (problem 4) and shrinks the slice cache to one entry per sound + tempo.
 6. Later, as needed: full effect param redesign (bypass), reverb rewrite, recovering a broken
    context without reload, lookahead clip scheduling.
 
@@ -217,11 +218,45 @@ toggling is a common live-coding habit, though, so a plain sweep would cause reg
    - With a variable tempo map, a stretch depends on where the clip lands, so a whole-sound stretch can't
      be shared. Keep the current per-slice path there; constant tempo is the common case.
 
+### Measured cost (experiment 5)
+
+CPU profile of one Run of `slice_stress.py` (500 random sections, cold clip cache, warm sound cache):
+
+| per run | 80 BPM (stretching) | 140 BPM (no stretching) |
+|---|---|---|
+| main thread busy | ~1170 ms | ~610 ms |
+| time-stretch (Kali ~400 ms of it) | ~500 ms | 0 |
+| slicing / fades | ~10 ms / ~2 ms | ~9 ms / ~2 ms |
+| Skulpt script execution | ~320 ms | ~320 ms |
+
+Whole-sound vs. per-slice stretching (same 6 source sounds, target 80 BPM):
+
+| | audio stretched | time |
+|---|---|---|
+| per slice (today) | 500 slices, 162 s | ~500-560 ms, every run |
+| whole sounds (option 4) | 6 sounds, 21 s | ~170 ms, first run only |
+
+- Time-stretching is ~1 ms per slice, ~50x the cost of slicing, so caching *stretched* audio is what
+  matters. The slice copies themselves can be redone every run.
+- With option 4, re-runs with new random slice points hit the stretched-sound cache and need only ~10 ms of
+  copying: estimated ~1170 ms -> ~620 ms per re-run. Stretched sounds here total ~12 MB.
+- Whole-sound stretching costs ~2.6x more **per second of audio** (~8.3 vs ~3.2 ms/s; not investigated,
+  possibly Kali scales worse than linearly with input length). A script that takes one short slice from
+  each of many long sounds could therefore be slower on the first run. Mitigation: stretch the whole sound
+  only when its slices cover enough of it or it's used a second time; otherwise keep the per-slice path.
+- Open: the DAW showed 138 clips for 500 sections, but all 500 appear to be sliced and stretched. Check
+  whether clips that end up overlapped are processed for nothing (cheap win if so).
+
 ### Decision
 
 - **Now:** option 3, shipped with the teardown fix. It doesn't change the audio. Verify with the
   experiment 3 recipe: live buffer MB should level off at roughly the budget plus the current run's slices.
-- **Next:** profile a run (problem 4). If stretching dominates, adopt option 4; option 3's budget then
-  applies to the much smaller set of stretched whole sounds.
+- **Next:** option 4 (whole-sound stretch cache, with the hybrid rule above, constant tempo only). Verify:
+  - Experiment 5 profile: stretch time near 0 on re-runs, first-run stretch at or below today's.
+  - Experiment 3: live MB flat across unseeded re-runs.
+  - Listening check and offline render comparison against slice-then-stretch, since the output changes
+    slightly at slice edges. Needs team sign-off.
+
+  Option 3's budget then mostly applies to the small set of stretched whole sounds.
 - **Unknown:** how often real students re-run with toggled sections. Anonymized script histories
   would show re-run patterns and help set the budget.
