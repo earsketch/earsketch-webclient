@@ -128,11 +128,13 @@ Run in the browser as the new script `slicestress.py` (user `claude20261130`, sa
 
 Findings:
 - **Slice buffers leak (CONFIRMED).** Every slice with a new start/end creates a new `AudioBuffer` that is
-  never released: ~93 MB per re-run for 3a and ~71 MB for 3b, with no plateau. The likely holders are the
-  two module-level caches that are only cleared on login/sound upload:
-  `clipCache` in `src/app/postRun.ts` (`insertMediaSection`/`fitMedia` slices + time stretch) and
-  `audioLibrary.cache.sounds` (`createAudioSlice`/`makeBeatSlice` transformed clips). 3a creates 2 buffers
-  per slice (slice, then time-stretched copy) and keeps 1.
+  never released: ~93 MB per re-run for 3a and ~71 MB for 3b, with no plateau. The likely holder is
+  `clipCache` in `src/app/postRun.ts`, a module-level `Map` that is never cleared. Both 3a and 3b go through
+  it, because `makeBeatSlice` calls `insertMediaSection` (corrected: an earlier note attributed 3b to
+  `audioLibrary.cache.sounds`; a console check found no `|SLICE` keys there after 3b). The other slice cache,
+  transformed clips in `audioLibrary.cache.sounds` (`createAudioSlice`/`createAudioStretch`), is also only
+  cleared on login/sound upload, but it wasn't measured. 3a creates 2 buffers per slice (slice, then
+  time-stretched copy) and keeps 1.
   On a 4 GB Chromebook, ~1 GB after 10 re-runs is likely enough for memory pressure or a tab crash.
   `stress.py` didn't show this because it's seeded: identical slice points hit the cache every run.
 - **No underruns and no running `ConstantSourceNode`s** in either variant (no effects). Slices don't load
@@ -164,7 +166,7 @@ production React is faster, but the per-frame O(clips) re-render remains.
 ### Updated fix list
 
 1. Release effect graphs on stop/re-run (experiment 1).
-2. Bound or clear the slice caches per run (`clipCache`, transformed clips in `audioLibrary.cache.sounds`).
+2. Bound or clear the slice caches per run (`clipCache`; likely also transformed clips in `audioLibrary.cache.sounds`).
 3. Stop per-frame re-rendering of the whole DAW: move `playPosition` out of `DAW` root state (e.g. into
    `Playhead`/`Header` via a subscription or ref), and/or memoize `Track`/`Clip`.
 4. Reduce per-effect overhead (experiment 2).

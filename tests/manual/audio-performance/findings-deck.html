@@ -260,7 +260,7 @@ table.fixes { width: 100%; border-collapse: collapse; font-size: 15px; }
       </div>
       <ul class="points">
         <li><b>~93 MB and ~71 MB per re-run</b>, with no plateau. The JS heap reached 1.14 GB.</li>
-        <li><b>Cause:</b> <code>clipCache</code> in <span class="mono">postRun.ts</span> and the transformed clips in <code>audioLibrary.cache.sounds</code> are only cleared on login.</li>
+        <li><b>Cause:</b> <code>clipCache</code> in <span class="mono">postRun.ts</span> is never cleared. <code>makeBeatSlice</code> goes through it too, via <code>insertMediaSection</code>.</li>
         <li><b>Seeded scripts hide it.</b> The same slice points hit the cache, so memory looked flat until we removed the seed.</li>
         <li>Slices themselves are cheap to play: no underruns, and the clip sources end normally.</li>
       </ul>
@@ -322,7 +322,7 @@ table.fixes { width: 100%; border-collapse: collapse; font-size: 15px; }
         <thead><tr><th>#</th><th>Problem</th><th>Fix</th><th>Size</th></tr></thead>
         <tbody>
           <tr><td>1</td><td>Effect graph leak</td><td>Stop every effect's sources and disconnect its nodes in <code>destroy()</code>; call it from <code>clearAudioGraph</code> and <code>pause()</code>.</td><td><span class="size">S</span></td></tr>
-          <tr><td>3</td><td>Slice memory</td><td>Clear the slice caches per run, keeping only entries the current run uses (or an LRU cap). Alternatively play from the source buffer with <code>start(when, offset, duration)</code> plus a gain envelope.</td><td><span class="size">S</span></td></tr>
+          <tr><td>3</td><td>Slice memory</td><td>Clear <code>clipCache</code> per run, keeping only entries the current run uses (or an LRU cap). Check the <code>createAudioSlice</code> cache too. Alternatively play from the source buffer with <code>start(when, offset, duration)</code> plus a gain envelope.</td><td><span class="size">S</span></td></tr>
           <tr><td>5</td><td>DAW re-render</td><td>Move <code>playPosition</code> into <code>Playhead</code>/<code>Header</code> (ref or subscription); <code>React.memo</code> on <code>Track</code>/<code>Clip</code> with stable callbacks.</td><td><span class="size">M</span></td></tr>
           <tr><td>2</td><td>Effect cost</td><td>Plain values for unautomated params; schedule automation on the real <code>AudioParam</code>; build bypass/mix and chorus voices only when used; consider <code>ConvolverNode</code> or a worklet for reverb.</td><td><span class="size">L</span></td></tr>
           <tr><td>4</td><td>Run freeze</td><td>Profile first; then move slicing and time-stretching to a Web Worker and skip the intermediate slice copy.</td><td><span class="size">M</span></td></tr>
