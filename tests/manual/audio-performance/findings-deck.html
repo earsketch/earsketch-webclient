@@ -1,0 +1,506 @@
+<meta charset="utf-8">
+<title>Playback Under Live Coding</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one full-height slide per section, scroll-snapped; arrow keys / space step through. */
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --ink: #12161c;
+  --ink-2: #4a5260;
+  --ink-3: #7b8391;
+  --rule: #dfe3ea;
+  --grid: #e9ecf1;
+  --accent: #2a78d6;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --bar-strong: #2a78d6;
+  --bar-soft: #9ec5f4;
+  --good: #0ca30c;
+  --warn: #c98500;
+  --critical: #d03b3b;
+  --code-bg: #eef1f5;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111418; --panel: #191d23; --ink: #eef1f5; --ink-2: #b4bcc8; --ink-3: #8790a0;
+    --rule: #2b313a; --grid: #232830; --accent: #5598e7;
+    --series-1: #3987e5; --series-2: #d95926; --bar-strong: #3987e5; --bar-soft: #1c5cab;
+    --good: #0ca30c; --warn: #fab219; --critical: #e66767; --code-bg: #20252d;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111418; --panel: #191d23; --ink: #eef1f5; --ink-2: #b4bcc8; --ink-3: #8790a0;
+  --rule: #2b313a; --grid: #232830; --accent: #5598e7;
+  --series-1: #3987e5; --series-2: #d95926; --bar-strong: #3987e5; --bar-soft: #1c5cab;
+  --good: #0ca30c; --warn: #fab219; --critical: #e66767; --code-bg: #20252d;
+  color-scheme: dark;
+}
+
+html { scroll-snap-type: y mandatory; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 17px; line-height: 1.5; }
+
+.slide {
+  scroll-snap-align: start;
+  min-height: 100svh;
+  box-sizing: border-box;
+  padding-block: 56px 72px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; align-items: center; justify-content: center;
+  border-bottom: 1px solid var(--rule);
+}
+.inner { width: 100%; max-width: 1080px; display: grid; gap: 28px; }
+.eyebrow { font-family: var(--mono); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+h1, h2 { font-family: var(--display); font-weight: 600; letter-spacing: -.01em; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(36px, 6vw, 64px); line-height: 1.05; }
+h2 { font-size: clamp(26px, 3.6vw, 40px); line-height: 1.15; }
+p { margin: 0; max-width: 65ch; }
+.lede { font-size: 20px; color: var(--ink-2); max-width: 60ch; }
+.muted { color: var(--ink-3); font-size: 14px; }
+code, .mono { font-family: var(--mono); font-size: .88em; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+
+.cols { display: grid; grid-template-columns: 1.35fr 1fr; gap: 36px; align-items: start; }
+.cols > * { min-width: 0; }
+@media (max-width: 820px) { .cols { grid-template-columns: 1fr; } }
+
+.points { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.points li { padding-left: 18px; position: relative; max-width: 60ch; }
+.points li::before { content: ""; position: absolute; left: 0; top: .62em; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.points b { font-weight: 600; }
+
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 18px 20px; }
+.chart-title { font-family: var(--display); font-weight: 600; font-size: 16px; margin-bottom: 2px; }
+.chart-sub { color: var(--ink-3); font-size: 13px; margin-bottom: 8px; }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { font-family: var(--mono); font-size: 11px; fill: var(--ink-3); }
+.chart .lbl { fill: var(--ink); font-size: 12px; }
+.tip {
+  position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--rule);
+  border-radius: 6px; padding: 6px 9px; font-size: 12px; font-family: var(--mono); color: var(--ink);
+  box-shadow: 0 4px 14px rgb(0 0 0 / .12); white-space: nowrap; transform: translate(-50%, calc(-100% - 10px));
+}
+.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--ink-2); margin-top: 6px; }
+.legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+@media (max-width: 700px) { .stats { grid-template-columns: 1fr; } }
+.stat { border-top: 2px solid var(--rule); padding-top: 12px; }
+.stat .num { font-family: var(--display); font-size: clamp(36px, 5vw, 54px); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.stat .cap { color: var(--ink-2); font-size: 14px; margin-top: 6px; max-width: 30ch; }
+.stat.hot { border-top-color: var(--critical); }
+
+.problems { display: grid; gap: 0; border-top: 1px solid var(--rule); }
+.prob { display: grid; grid-template-columns: 40px 1fr 1.1fr; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--rule); align-items: baseline; }
+.prob > * { min-width: 0; }
+.prob .n { font-family: var(--mono); color: var(--ink-3); }
+.prob .what { font-weight: 600; }
+.prob .ev { color: var(--ink-2); font-size: 15px; }
+.tag { font-family: var(--mono); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; border: 1px solid currentColor; white-space: nowrap; }
+.tag.audio { color: var(--critical); }
+.tag.mem { color: var(--warn); }
+.tag.ui { color: var(--accent); }
+@media (max-width: 700px) { .prob { grid-template-columns: 28px 1fr; } .prob .ev { grid-column: 2; } }
+
+.thresh { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.cell { border: 1px solid var(--rule); border-radius: 8px; padding: 10px; text-align: center; background: var(--panel); }
+.cell .t { font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+.cell .v { font-family: var(--display); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cell .s { font-size: 12px; font-weight: 500; }
+.cell.ok .s { color: var(--good); }
+.cell.bad { border-color: var(--critical); }
+.cell.bad .s { color: var(--critical); }
+
+pre.code { background: var(--code-bg); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.6; margin: 0; }
+pre.code .c { color: var(--ink-3); }
+pre.code .hl { color: var(--critical); font-weight: 500; }
+
+.table-wrap { overflow-x: auto; }
+table.fixes { width: 100%; border-collapse: collapse; font-size: 15px; }
+.fixes th { text-align: left; font-family: var(--mono); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); font-weight: 500; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--rule); }
+.fixes td { padding: 12px 12px 12px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.fixes td:first-child { font-family: var(--mono); color: var(--ink-3); width: 28px; }
+.size { font-family: var(--mono); font-size: 12px; padding: 2px 7px; border-radius: 4px; background: var(--code-bg); white-space: nowrap; }
+
+.method { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+@media (max-width: 820px) { .method { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 480px) { .method { grid-template-columns: 1fr; } }
+.method div { border-top: 2px solid var(--accent); padding-top: 10px; }
+.method b { display: block; font-family: var(--display); font-weight: 600; margin-bottom: 4px; }
+.method span { color: var(--ink-2); font-size: 14px; }
+
+.pager {
+  position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  display: flex; gap: 6px; align-items: center; font-family: var(--mono); font-size: 12px; color: var(--ink-3); z-index: 5;
+}
+.pager button {
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
+  width: 32px; height: 32px; cursor: pointer;
+}
+.pager button:hover { border-color: var(--accent); }
+.pager button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+
+<!-- 1. Title -->
+<section class="slide" id="title">
+  <div class="inner">
+    <div class="eyebrow">EarSketch · Audio playback performance · Nov 2026</div>
+    <h1>Why playback falls apart during live coding</h1>
+    <p class="lede">Looping playback while re-running a script makes the audio garble, pop, and finally go silent until the page is reloaded. We measured why. Five problems, three of them grow with every re-run.</p>
+    <p class="muted">Use the arrow keys or space to step through. Branch <code>audio-playback-perf</code> · data in <code>tests/manual/audio-performance/process.md</code></p>
+  </div>
+</section>
+
+<!-- 2. Method -->
+<section class="slide" id="method">
+  <div class="inner">
+    <div class="eyebrow">How we measured</div>
+    <h2>A real browser, real scripts, no app changes</h2>
+    <div class="method">
+      <div><b>Headed Chrome</b><span>Driven by playwright-cli against the dev build: load a script, loop, play, re-run every few seconds.</span></div>
+      <div><b>Injected probes</b><span>An init script counts audio nodes, running sources, and AudioBuffer bytes, and taps the output for NaN or silence.</span></div>
+      <div><b>Underruns</b><span>Chrome's <code>AudioContext.playbackStats</code> counts audible dropouts directly.</span></div>
+      <div><b>CPU cost</b><span>Offline renders time each effect. CDP profiles and long tasks show main-thread load.</span></div>
+    </div>
+    <p class="muted">Stress scripts: a seeded copy of the team's <code>performance_test.py</code> (all 16 effects, adjustable track count) and an unseeded slice script (<code>insertMediaSection</code>, <code>makeBeatSlice</code>). Measured on an Apple Silicon Mac.</p>
+  </div>
+</section>
+
+<!-- 3. Summary -->
+<section class="slide" id="summary">
+  <div class="inner">
+    <div class="eyebrow">Findings at a glance</div>
+    <h2>Five problems</h2>
+    <div class="problems">
+      <div class="prob"><span class="n">1</span><span class="what">Effect graphs leak on every play, re-run, and loop <span class="tag audio">audio</span></span><span class="ev">Old effects keep rendering forever. This is the silence.</span></div>
+      <div class="prob"><span class="n">2</span><span class="what">Effects cost far more than they should <span class="tag audio">audio</span></span><span class="ev">Reverb fails at 40–60 tracks. Even Volume carries heavy fixed overhead.</span></div>
+      <div class="prob"><span class="n">3</span><span class="what">Slice buffers are never freed <span class="tag mem">memory</span></span><span class="ev">~70–90 MB per re-run, ~1 GB after 10 re-runs.</span></div>
+      <div class="prob"><span class="n">4</span><span class="what">Each run blocks the page ~1 s <span class="tag ui">UI</span></span><span class="ev">With 500 slices. Cause not yet profiled.</span></div>
+      <div class="prob"><span class="n">5</span><span class="what">The DAW re-renders every clip on every frame <span class="tag ui">UI</span></span><span class="ev">Main thread 85% busy while playing ~1,700 clips.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. Problem 1 -->
+<section class="slide" id="leak">
+  <div class="inner">
+    <div class="eyebrow">Problem 1 · Effect graph leak</div>
+    <h2>Every re-run adds a full copy of the effects, and none is ever stopped</h2>
+    <div class="cols">
+      <div class="panel">
+        <div class="chart-title">Running ConstantSourceNodes</div>
+        <div class="chart-sub">20 reverb tracks, loop on, re-run every ~4 s</div>
+        <div class="chart" id="c-csn"></div>
+        <div class="chart-title" style="margin-top:18px">Cumulative underrun events</div>
+        <div class="chart-sub">Each one is an audible dropout</div>
+        <div class="chart" id="c-underrun"></div>
+      </div>
+      <ul class="points">
+        <li><b>The first play is clean.</b> Dropouts start on the first re-run, once two graphs are live.</li>
+        <li><b>Pause releases nothing.</b> After pausing, 5,120 sources were still running and the context kept underrunning ~137 times a second.</li>
+        <li><b>The silence is overload.</b> There were no NaN samples, and the context stayed <code>running</code>. That's why only a reload helps.</li>
+        <li><b>Cause:</b> each effect parameter is two started <code>ConstantSourceNode</code>s, and <code>Effect.destroy()</code> is a no-op. <span class="mono">effectlibrary.ts</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 5. Problem 2 -->
+<section class="slide" id="cost">
+  <div class="inner">
+    <div class="eyebrow">Problem 2 · Per-effect cost</div>
+    <h2>Reverb, pitchshift, and phaser dominate. Every effect pays a wrapper tax.</h2>
+    <div class="cols">
+      <div class="panel">
+        <div class="chart-title">Share of the real-time audio budget, per effect instance</div>
+        <div class="chart-sub">Offline render of 40 tracks, minus the no-effect baseline</div>
+        <div class="chart" id="c-effects"></div>
+      </div>
+      <div style="display:grid; gap:20px; min-width:0">
+        <div>
+          <div class="chart-title">Reverb in real time, single play</div>
+          <div class="chart-sub">Share of time spent in underrun</div>
+          <div class="thresh">
+            <div class="cell ok"><div class="t">20 tracks</div><div class="v">0%</div><div class="s">✓ clean</div></div>
+            <div class="cell ok"><div class="t">40 tracks</div><div class="v">0%</div><div class="s">✓ clean</div></div>
+            <div class="cell bad"><div class="t">60 tracks</div><div class="v">31%</div><div class="s">✕ dropouts</div></div>
+            <div class="cell bad"><div class="t">80 tracks</div><div class="v">100%</div><div class="s">✕ silent</div></div>
+          </div>
+        </div>
+        <ul class="points">
+          <li><b>Every parameter is audio-rate</b>, even when it's never automated. That forces per-sample delay interpolation and per-sample biquad coefficients.</li>
+          <li>Reverb = 8 comb filters with audio-rate lowpass. Chorus always builds 8 modulated voices.</li>
+          <li>One Volume (a single gain) costs 3× the entire 40-track no-effect mix, because ~16 wrapper nodes surround it.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 6. Problem 3 -->
+<section class="slide" id="slices">
+  <div class="inner">
+    <div class="eyebrow">Problem 3 · Slice memory</div>
+    <h2>Every new slice point is cached forever</h2>
+    <div class="cols">
+      <div class="panel">
+        <div class="chart-title">Live AudioBuffer memory after forced GC (MB)</div>
+        <div class="chart-sub">Unseeded slice script, loop on, re-run every ~4 s</div>
+        <div class="chart" id="c-mem"></div>
+        <div class="legend"><span><i style="background:var(--series-1)"></i>insertMediaSection · 500 random sections</span><span><i style="background:var(--series-2)"></i>makeBeatSlice · 8 tracks × 16 measures</span></div>
+      </div>
+      <ul class="points">
+        <li><b>~93 MB and ~71 MB per re-run</b>, with no plateau. The JS heap reached 1.14 GB.</li>
+        <li><b>Cause:</b> <code>clipCache</code> in <span class="mono">postRun.ts</span> and the transformed clips in <code>audioLibrary.cache.sounds</code> are only cleared on login.</li>
+        <li><b>Seeded scripts hide it.</b> The same slice points hit the cache, so memory looked flat until we removed the seed.</li>
+        <li>Slices themselves are cheap to play: no underruns, and the clip sources end normally.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 7. Problems 4 & 5 -->
+<section class="slide" id="mainthread">
+  <div class="inner">
+    <div class="eyebrow">Problems 4 &amp; 5 · Main thread</div>
+    <h2>The DAW redraws every clip, every frame</h2>
+    <div class="stats">
+      <div class="stat hot"><div class="num">85%</div><div class="cap">of main-thread time in long tasks while playing ~1,700 clips (0% while paused)</div></div>
+      <div class="stat hot"><div class="num">50%</div><div class="cap">of profiled main-thread time inside the <code>Clip</code> component</div></div>
+      <div class="stat"><div class="num">~1 s</div><div class="cap">page freeze per run with 500 slices (problem 4; cause not yet profiled)</div></div>
+    </div>
+    <div class="cols">
+      <pre class="code"><span class="c">// src/daw/DAW.tsx, root DAW component</span>
+<span class="hl">const [playPosition, setPlayPosition] = useState(1)</span>
+<span class="c">// updated every animation frame during playback
+// → re-renders every Track and Clip (none memoized),
+//   each Clip runs 7 useSelectors + i18n t() calls</span></pre>
+      <ul class="points">
+        <li>Audio still plays (it has its own thread), but typing and running get sluggish mid-performance.</li>
+        <li>Cost grows with clip count, so slice-heavy scripts suffer most.</li>
+        <li>Measured on the dev build. Production React is faster, but the cost still scales with clip count.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 8. Chromebooks -->
+<section class="slide" id="chromebook">
+  <div class="inner">
+    <div class="eyebrow">What this means for students</div>
+    <h2>On a Chromebook, the budget runs out much sooner</h2>
+    <div class="cols">
+      <ul class="points">
+        <li>A low-end Chromebook is plausibly <b>3–5× slower</b> on this single-threaded audio work. That's an estimate and not yet measured on a device.</li>
+        <li>20 reverbs use ~26% of the audio budget here, which could be <b>80–130%</b> there. The leak means the first or second re-run could already break.</li>
+        <li>~1 GB of leaked slices after 10 re-runs is likely enough to cause memory pressure or a tab crash on a 4 GB machine.</li>
+      </ul>
+      <div class="panel">
+        <div class="chart-title">Next measurement</div>
+        <p style="margin-top:6px">Run the same harness once on a real school Chromebook to calibrate these estimates, before and after the fixes.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 9. Fixes -->
+<section class="slide" id="fixes">
+  <div class="inner">
+    <div class="eyebrow">Proposed fixes</div>
+    <h2>Most impact first. Sizes are rough.</h2>
+    <div class="table-wrap">
+      <table class="fixes">
+        <thead><tr><th>#</th><th>Problem</th><th>Fix</th><th>Size</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>Effect graph leak</td><td>Stop every effect's sources and disconnect its nodes in <code>destroy()</code>; call it from <code>clearAudioGraph</code> and <code>pause()</code>.</td><td><span class="size">S</span></td></tr>
+          <tr><td>3</td><td>Slice memory</td><td>Clear the slice caches per run, keeping only entries the current run uses (or an LRU cap). Alternatively play from the source buffer with <code>start(when, offset, duration)</code> plus a gain envelope.</td><td><span class="size">S</span></td></tr>
+          <tr><td>5</td><td>DAW re-render</td><td>Move <code>playPosition</code> into <code>Playhead</code>/<code>Header</code> (ref or subscription); <code>React.memo</code> on <code>Track</code>/<code>Clip</code> with stable callbacks.</td><td><span class="size">M</span></td></tr>
+          <tr><td>2</td><td>Effect cost</td><td>Plain values for unautomated params; schedule automation on the real <code>AudioParam</code>; build bypass/mix and chorus voices only when used; consider <code>ConvolverNode</code> or a worklet for reverb.</td><td><span class="size">L</span></td></tr>
+          <tr><td>4</td><td>Run freeze</td><td>Profile first; then move slicing and time-stretching to a Web Worker and skip the intermediate slice copy.</td><td><span class="size">M</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">Each fix will be verified by repeating its experiment before and after, plus an offline render comparison to confirm the audio is unchanged.</p>
+  </div>
+</section>
+
+<!-- 10. Ask -->
+<section class="slide" id="next">
+  <div class="inner">
+    <div class="eyebrow">Discussion</div>
+    <h2>Questions for the team</h2>
+    <ul class="points">
+      <li>Can someone run the harness on a school Chromebook?</li>
+      <li>How live does effect bypass need to be in the DAW? This decides how far fix 2 can go.</li>
+      <li>Is "sounds the same" acceptable for the reverb rewrite, or do we need sample-identical output?</li>
+      <li>Should fixes 1 and 3 ship first as a small, low-risk PR?</li>
+    </ul>
+  </div>
+</section>
+
+<nav class="pager" aria-label="Slide navigation">
+  <button id="prev" aria-label="Previous slide">↑</button>
+  <span id="count">1 / 10</span>
+  <button id="next-btn" aria-label="Next slide">↓</button>
+</nav>
+
+<script>
+(() => {
+  const NS = "http://www.w3.org/2000/svg"
+  const el = (tag, attrs = {}, parent) => {
+    const n = document.createElementNS(NS, tag)
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v)
+    if (parent) parent.appendChild(n)
+    return n
+  }
+  const fmt = n => n.toLocaleString("en-US")
+
+  function tooltip(host) {
+    const t = document.createElement("div")
+    t.className = "tip"; t.hidden = true
+    host.appendChild(t)
+    return {
+      show(html, x, y) { t.innerHTML = html; t.hidden = false; t.style.left = x + "px"; t.style.top = y + "px" },
+      hide() { t.hidden = true },
+    }
+  }
+
+  // Line chart: series = [{ name, color, values }], x = run index labels.
+  function lineChart(host, { series, xLabels, yMax, yStep, yFmt = fmt, unit = "", xTitle }) {
+    const W = 560, H = 200, m = { l: 52, r: 74, t: 10, b: 34 }
+    const iw = W - m.l - m.r, ih = H - m.t - m.b
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" }, host)
+    const n = Math.max(...series.map(s => s.values.length))
+    const x = i => m.l + (i / (xLabels.length - 1)) * iw
+    const y = v => m.t + ih - (v / yMax) * ih
+    for (let v = 0; v <= yMax; v += yStep) {
+      el("line", { x1: m.l, x2: m.l + iw, y1: y(v), y2: y(v), stroke: "var(--grid)", "stroke-width": 1 }, svg)
+      el("text", { x: m.l - 8, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = yFmt(v)
+    }
+    xLabels.forEach((l, i) => {
+      if (i % 2 === 0 || xLabels.length < 9) el("text", { x: x(i), y: H - m.b + 16, "text-anchor": "middle" }, svg).textContent = l
+    })
+    if (xTitle) el("text", { x: m.l + iw / 2, y: H - 2, "text-anchor": "middle" }, svg).textContent = xTitle
+    for (const s of series) {
+      const d = s.values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")
+      el("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg)
+      const li = s.values.length - 1
+      el("circle", { cx: x(li), cy: y(s.values[li]), r: 4.5, fill: s.color, stroke: "var(--panel)", "stroke-width": 2 }, svg)
+      const lab = el("text", { x: x(li) + 9, y: y(s.values[li]) + 4, class: "lbl" }, svg)
+      lab.textContent = yFmt(s.values[li]) + unit
+    }
+    // hover layer
+    const cross = el("line", { y1: m.t, y2: m.t + ih, stroke: "var(--ink-3)", "stroke-width": 1, "stroke-dasharray": "3 3", visibility: "hidden" }, svg)
+    const dots = series.map(s => el("circle", { r: 4, fill: s.color, stroke: "var(--panel)", "stroke-width": 2, visibility: "hidden" }, svg))
+    const hit = el("rect", { x: m.l, y: m.t, width: iw, height: ih, fill: "transparent" }, svg)
+    const tip = tooltip(host)
+    const move = ev => {
+      const r = svg.getBoundingClientRect(), sx = (ev.clientX - r.left) * (W / r.width)
+      const i = Math.max(0, Math.min(n - 1, Math.round(((sx - m.l) / iw) * (xLabels.length - 1))))
+      cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible")
+      const rows = []
+      series.forEach((s, k) => {
+        if (i < s.values.length) {
+          dots[k].setAttribute("cx", x(i)); dots[k].setAttribute("cy", y(s.values[i])); dots[k].setAttribute("visibility", "visible")
+          rows.push(`<span style="color:${s.color}">●</span> ${s.name}: ${yFmt(s.values[i])}${unit}`)
+        } else dots[k].setAttribute("visibility", "hidden")
+      })
+      const topV = Math.max(...series.filter(s => i < s.values.length).map(s => s.values[i]))
+      tip.show(`<b>${xLabels[i]}</b><br>${rows.join("<br>")}`, x(i) * (r.width / W), y(topV) * (r.height / H))
+    }
+    hit.addEventListener("pointermove", move)
+    hit.addEventListener("pointerleave", () => { tip.hide(); cross.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("visibility", "hidden")) })
+  }
+
+  // Horizontal bars: rows = [{ name, value, detail, strong }]
+  function barChart(host, { rows, xMax, xStep, xFmt }) {
+    const rowH = 22, W = 560, m = { l: 96, r: 52, t: 4, b: 24 }
+    const H = m.t + rows.length * rowH + m.b, iw = W - m.l - m.r
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" }, host)
+    const x = v => m.l + (v / xMax) * iw
+    for (let v = 0; v <= xMax + 1e-9; v += xStep) {
+      el("line", { x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, stroke: "var(--grid)", "stroke-width": 1 }, svg)
+      el("text", { x: x(v), y: H - m.b + 15, "text-anchor": "middle" }, svg).textContent = xFmt(v)
+    }
+    const tip = tooltip(host)
+    rows.forEach((r, i) => {
+      const yy = m.t + i * rowH
+      el("text", { x: m.l - 8, y: yy + rowH / 2 + 4, "text-anchor": "end", class: r.strong ? "lbl" : "" }, svg).textContent = r.name
+      const w = Math.max(2, x(r.value) - m.l), bh = 14, by = yy + (rowH - bh) / 2
+      // flat at baseline, 4px rounded data end
+      const rad = Math.min(4, w)
+      el("path", {
+        d: `M${m.l},${by} H${m.l + w - rad} Q${m.l + w},${by} ${m.l + w},${by + rad} V${by + bh - rad} Q${m.l + w},${by + bh} ${m.l + w - rad},${by + bh} H${m.l} Z`,
+        fill: r.strong ? "var(--bar-strong)" : "var(--bar-soft)",
+      }, svg)
+      if (r.strong) el("text", { x: m.l + w + 6, y: yy + rowH / 2 + 4, class: "lbl" }, svg).textContent = xFmt(r.value)
+      const hit = el("rect", { x: 0, y: yy, width: W, height: rowH, fill: "transparent" }, svg)
+      hit.addEventListener("pointermove", ev => {
+        const b = svg.getBoundingClientRect()
+        tip.show(`<b>${r.name}</b><br>${xFmt(r.value)} per instance<br>${r.detail}`, (m.l + w) * (b.width / W), yy * (b.height / H))
+      })
+      hit.addEventListener("pointerleave", () => tip.hide())
+    })
+  }
+
+  const runs = n => Array.from({ length: n }, (_, i) => i === 0 ? "play" : "run " + i)
+
+  lineChart(document.getElementById("c-csn"), {
+    series: [{ name: "running sources", color: "var(--series-1)", values: [320, 640, 1120, 1440, 1920, 2240, 2560, 2880, 3360, 3680, 4000, 4320, 4800] }],
+    xLabels: runs(13), yMax: 5000, yStep: 1000,
+  })
+  lineChart(document.getElementById("c-underrun"), {
+    series: [{ name: "underruns", color: "var(--series-1)", values: [0, 703, 1755, 2879, 4188, 5314, 6443, 7568, 8693, 9815, 10941, 12254, 13382] }],
+    xLabels: runs(13), yMax: 14000, yStep: 3500,
+  })
+  lineChart(document.getElementById("c-mem"), {
+    series: [
+      { name: "insertMediaSection", color: "var(--series-1)", values: [96, 185, 273, 363, 453, 540, 630, 719, 812, 900, 990] },
+      { name: "makeBeatSlice", color: "var(--series-2)", values: [74, 144, 214, 284, 355, 425, 495] },
+    ],
+    xLabels: runs(11), yMax: 1000, yStep: 250, unit: " MB",
+  })
+
+  const eff = [
+    ["Reverb", 1.30, 6770], ["Pitchshift", 1.25, 6535], ["Phaser", 0.98, 5133], ["Chorus", 0.59, 3158],
+    ["Flanger", 0.30, 1682], ["Ringmod", 0.24, 1394], ["Tremolo", 0.24, 1387], ["EQ3Band", 0.23, 1299],
+    ["Delay", 0.19, 1089], ["Compressor", 0.18, 1048], ["Filter", 0.14, 844], ["Bandpass", 0.14, 844],
+    ["Distortion", 0.13, 813], ["Wah", 0.12, 775], ["Pan", 0.11, 681], ["Volume", 0.06, 466],
+  ]
+  barChart(document.getElementById("c-effects"), {
+    rows: eff.map(([name, v, ms], i) => ({ name, value: v, strong: i < 3, detail: `40 tracks: ${fmt(ms)} ms render · ~${Math.round(100 / v)} to saturate` })),
+    xMax: 1.4, xStep: 0.35, xFmt: v => (v === 0 ? "0" : String(+v.toFixed(2))) + "%",
+  })
+
+  // Slide navigation
+  const slides = [...document.querySelectorAll(".slide")]
+  const count = document.getElementById("count")
+  const current = () => {
+    let best = 0, bestDist = Infinity
+    slides.forEach((s, i) => { const d = Math.abs(s.getBoundingClientRect().top); if (d < bestDist) { bestDist = d; best = i } })
+    return best
+  }
+  const go = i => slides[Math.max(0, Math.min(slides.length - 1, i))].scrollIntoView()
+  const update = () => { count.textContent = `${current() + 1} / ${slides.length}` }
+  addEventListener("scroll", () => requestAnimationFrame(update), { passive: true })
+  document.getElementById("prev").addEventListener("click", () => go(current() - 1))
+  document.getElementById("next-btn").addEventListener("click", () => go(current() + 1))
+  addEventListener("keydown", e => {
+    if (e.target.closest && e.target.closest("button, input, textarea")) return
+    if (["ArrowDown", "ArrowRight", "PageDown", " "].includes(e.key)) { e.preventDefault(); go(current() + 1) }
+    if (["ArrowUp", "ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); go(current() - 1) }
+    if (e.key === "Home") { e.preventDefault(); go(0) }
+    if (e.key === "End") { e.preventDefault(); go(slides.length - 1) }
+  })
+  update()
+})()
+</script>
