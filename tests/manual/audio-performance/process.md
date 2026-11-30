@@ -251,3 +251,38 @@ from the run vs. 500 slices drawn with `slice_stress.py`'s distribution (start i
   `import("/src/app/runner.ts")` then loads a **second copy**, and `runner.run` fails with
   "Called getSourceLines() outside of script execution". 5b read clips from the Redux store instead.
   Documented in the testing guide.
+
+## 2026-11-30: Debug panel, and a correction to clip-source counting
+
+Added a live **Debug** panel in the east pane (`src/debug/Debug.tsx`, replacing `<Curriculum />` in
+`src/ide/IDE.tsx` on this branch). It polls once per second and shows:
+- **Audio thread:** context state, underruns/s, time in underrun, latency (`playbackStats`).
+- **Audio graph:** running `ConstantSourceNode`/`OscillatorNode`/clip sources, the player's live graphs
+  (tracks/effects/clips), nodes created.
+- **Memory:** live AudioBuffers, `clipCache`, sound cache, JS heap.
+- **Main thread:** long-task busy %, FPS.
+- **Last run:** execute vs. post-run time.
+
+The instrumentation lives in `src/debug/debugStats.ts` (installed on import). `runner.run` now records
+`performance.measure` entries `es:execute`/`es:postRun`, and `postRun.ts` exports `getClipCacheStats()`.
+
+**Correction.** `AudioBufferSourceNode` declares its own `start(when, offset, duration)`, which shadows
+`AudioScheduledSourceNode.prototype.start`. Both `instrument.js` and the first version of `debugStats.ts`
+only patched the base class, so **clip sources were never counted**. The earlier statements in experiments
+1 and 3 ("clip `AudioBufferSourceNode`s end normally / never show up as running") were an artifact of that,
+not a measurement. Both files now patch every prototype that owns `start`.
+
+Re-measured with the fix (`stress.py`, 20 reverb tracks, loop on, 3 re-runs):
+
+| after | running clip sources | running ConstantSourceNodes | player graphs: tracks / effects / clips |
+|---|---|---|---|
+| play | 293 | 320 | 42 / 40 / 346 |
+| re-run 1 | 210 | 640 | 42 / 40 / 259 |
+| re-run 2 | 324 | 1120 | 42 / 40 / 346 |
+| re-run 3 | 284 | 1440 | 42 / 40 / 304 |
+| paused | 0 | 1440 | 0 / 0 / 0 |
+
+Clip sources stay bounded (about the clips in the current + upcoming graphs) and drop to 0 on pause:
+**they don't leak**, so the original conclusion holds and is now measured. Only effect sources leak. The
+player itself references just 2 graphs (42 tracks = 2 x 21); the leaked graphs are unreferenced but still
+running.

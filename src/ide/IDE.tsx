@@ -12,7 +12,7 @@ import { CAI } from "../cai/CAI"
 import * as caiThunks from "../cai/caiThunks"
 import { Chat } from "../cai/Chat"
 import { Script } from "common"
-import { Curriculum } from "../browser/Curriculum"
+import { Debug } from "../debug/Debug"
 import * as curriculum from "../browser/curriculumState"
 import { callbacks as dawCallbacks, DAW, setDAWData } from "../daw/DAW"
 import * as editor from "./Editor"
@@ -556,7 +556,7 @@ export const IDE = ({ closeAllTabs, importScript, shareScript, downloadScript }:
                                 : <CAI />)}
                         </div>)}
                     <div className={showCai ? "h-full hidden" : "h-full"}>
-                        <div className={eastContent !== "curriculum" ? "hidden" : "h-full"}><Curriculum /></div>
+                        <div className={eastContent !== "curriculum" ? "hidden" : "h-full"}><Debug /></div>
                         <div className={eastContent === "curriculum" ? "hidden" : "h-full"}><ExtensionHost /></div>
                     </div>
                 </div>

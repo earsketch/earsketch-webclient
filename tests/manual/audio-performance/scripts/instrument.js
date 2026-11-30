@@ -46,19 +46,27 @@
     }
 
     // Track running scheduled sources (started and not stopped / ended).
-    const proto = AudioScheduledSourceNode.prototype
-    const realStart = proto.start, realStop = proto.stop
+    // AudioBufferSourceNode declares its own start(when, offset, duration), shadowing the base class's,
+    // so patch both. (Before 2026-11-30 only the base was patched, and clip sources were never counted.)
     const state = new WeakMap()
-    proto.start = function (...args) {
-        const t = this.constructor.name
-        state.set(this, "running")
-        bump(es.sourcesRunning, t)
-        this.addEventListener("ended", () => {
-            if (state.get(this) === "running") { state.set(this, "ended"); bump(es.sourcesRunning, t, -1) }
-        })
-        return realStart.apply(this, args)
+    const owners = new Set()
+    for (const start of [AudioScheduledSourceNode.prototype, window.AudioBufferSourceNode.prototype]) {
+        let p = start
+        while (p && !Object.prototype.hasOwnProperty.call(p, "start")) p = Object.getPrototypeOf(p)
+        if (p) owners.add(p)
     }
-    proto.stop = function (...args) { return realStop.apply(this, args) }
+    for (const proto of owners) {
+        const realStart = proto.start
+        proto.start = function (...args) {
+            const t = this.constructor.name
+            state.set(this, "running")
+            bump(es.sourcesRunning, t)
+            this.addEventListener("ended", () => {
+                if (state.get(this) === "running") { state.set(this, "ended"); bump(es.sourcesRunning, t, -1) }
+            })
+            return realStart.apply(this, args)
+        }
+    }
 
     // Tap everything connected to destination so we can inspect the final output.
     const realConnect = AudioNode.prototype.connect

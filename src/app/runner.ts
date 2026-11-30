@@ -30,10 +30,21 @@ const YIELD_TIME_MS = 100
 
 export async function run(language: Language, code: string) {
     pendingCancel = false // Clear any old, pending cancellation.
+    // Timing marks show up in the DevTools Performance panel and in the Debug panel.
+    window.performance.clearMarks("es:run:start")
+    window.performance.clearMarks("es:run:executed")
+    window.performance.clearMarks("es:run:end")
+    window.performance.mark("es:run:start")
     const result = await (language === "python" ? runPython : runJavaScript)(code)
+    window.performance.mark("es:run:executed")
     esconsole("Performing post-execution steps.", ["debug", "runner"])
     await postRun(result)
     esconsole("Post-execution steps finished. Return result.", ["debug", "runner"])
+    window.performance.mark("es:run:end")
+    window.performance.clearMeasures("es:execute")
+    window.performance.clearMeasures("es:postRun")
+    window.performance.measure("es:execute", "es:run:start", "es:run:executed")
+    window.performance.measure("es:postRun", "es:run:executed", "es:run:end")
     return result
 }
 
