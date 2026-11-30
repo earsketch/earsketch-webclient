@@ -98,3 +98,74 @@ Observations:
 - Chromebook estimate: these numbers are from an Apple Silicon Mac. A low-end Chromebook CPU is plausibly
   3-5x slower on this single-threaded workload, so 20 reverbs (26% here) could be 80-130% there.
   Combined with the leak, a Chromebook could fail on the first or second re-run. Not verified yet.
+
+## 2026-11-30: Experiment 3, slices during live coding
+
+Instrumentation additions (`instrument.js`): every `AudioBuffer` created (constructor, `createBuffer`,
+`decodeAudioData`) is counted with its byte size. Live buffers are tracked with a `FinalizationRegistry`,
+read after a forced GC (`es_gc`, CDP `HeapProfiler.collectGarbage`). Main-thread long tasks (>50 ms) come
+from a `PerformanceObserver`.
+
+New script `scripts/slice_stress.py`, **unseeded** so every re-run makes new slice points, as live coding does.
+Run in the browser as the new script `slicestress.py` (user `claude20261130`, saved).
+
+### 3a. `insertMediaSection`: 500 random sections over 4 measures (loop = 12 s), loop on, 10 re-runs
+
+| after | buffers created | live buffers (after GC) | live MB | JS heap MB | run ms | main-thread long tasks during run |
+|---|---|---|---|---|---|---|
+| run 0 | 1008 | 508 | 96 | 212 | 1500 | 991 ms max |
+| run 1 | 2008 | 1008 | 185 | 316 | 1437 | 1018 ms |
+| run 5 | 6008 | 3008 | 540 | 670 | 1395 | 979 ms |
+| run 10 | 11008 | 5508 | 990 | 1141 | 1407 | 985 ms |
+
+### 3b. `makeBeatSlice`: 8 tracks x 16 measures with random beat strings and slice starts, loop on, 6 re-runs
+
+| after | buffers created | live buffers | live MB | JS heap MB | run ms |
+|---|---|---|---|---|---|
+| run 0 | 1741 | 874 | 74 | 343 | 1291 |
+| run 3 | 7044 | 3526 | 284 | 584 | 1842 |
+| run 6 | 12304 | 6156 | 495 | 796 | 1973 |
+
+Findings:
+- **Slice buffers leak (CONFIRMED).** Every slice with a new start/end creates a new `AudioBuffer` that is
+  never released: ~93 MB per re-run for 3a and ~71 MB for 3b, with no plateau. The likely holders are the
+  two module-level caches that are only cleared on login/sound upload:
+  `clipCache` in `src/app/postRun.ts` (`insertMediaSection`/`fitMedia` slices + time stretch) and
+  `audioLibrary.cache.sounds` (`createAudioSlice`/`makeBeatSlice` transformed clips). 3a creates 2 buffers
+  per slice (slice, then time-stretched copy) and keeps 1.
+  On a 4 GB Chromebook, ~1 GB after 10 re-runs is likely enough for memory pressure or a tab crash.
+  `stress.py` didn't show this because it's seeded: identical slice points hit the cache every run.
+- **No underruns and no running `ConstantSourceNode`s** in either variant (no effects). Slices don't load
+  the audio thread. Clip `AudioBufferSourceNode`s end normally.
+- **Each run blocks the main thread ~1 s** (slicing + time stretching in `postRun`). Loop passes themselves
+  add no long tasks.
+
+### 3c. DAW re-renders every clip on every frame (NEW finding)
+
+During 3b the main thread was nearly saturated even between runs. Measured with ~1700 clips in the DAW:
+
+| state | long tasks in 10 s | total long-task ms |
+|---|---|---|
+| playing | 117 | 8501 (85% of the time) |
+| paused | 0 | 0 |
+
+A 3 s CDP CPU profile during playback attributes ~1.77 s (50%) inclusive to `Clip` in `src/daw/DAW.tsx`.
+Self time is spread across React (`jsxDEV`, `diffProperties`), `useSelector`, and i18next `t()` calls.
+
+Cause: `playPosition` is React state on the root `DAW` component (`useState`, updated every animation frame
+via `updatePlayPositionAndScroll`). Every update re-renders all `Track`s and `Clip`s, none of which is
+memoized, and each `Clip` runs 7 `useSelector`s and several `t()` calls.
+
+Impact: during playback, main-thread cost scales with clip count. This makes the editor sluggish while
+live coding (typing, running) and would be much worse on a Chromebook. It doesn't directly cause audio
+dropouts (audio renders on its own thread). Caveat: measured on the Vite dev build (React development mode);
+production React is faster, but the per-frame O(clips) re-render remains.
+
+### Updated fix list
+
+1. Release effect graphs on stop/re-run (experiment 1).
+2. Bound or clear the slice caches per run (`clipCache`, transformed clips in `audioLibrary.cache.sounds`).
+3. Stop per-frame re-rendering of the whole DAW: move `playPosition` out of `DAW` root state (e.g. into
+   `Playhead`/`Header` via a subscription or ref), and/or memoize `Track`/`Clip`.
+4. Reduce per-effect overhead (experiment 2).
+5. The remaining items in `plan.md`.

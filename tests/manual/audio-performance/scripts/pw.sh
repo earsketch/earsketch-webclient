@@ -109,3 +109,31 @@ es_offline() {
             xRealtime: +(buf.duration / (renderMs / 1000)).toFixed(1) })
     })()"
 }
+
+# Force a full garbage collection via CDP so FinalizationRegistry-based live counts are accurate.
+es_gc() {
+    pw run-code "async page => {
+        const cdp = await page.context().newCDPSession(page)
+        await cdp.send('HeapProfiler.collectGarbage')
+        await page.waitForTimeout(500)
+        await cdp.send('HeapProfiler.collectGarbage')
+        await cdp.detach()
+    }" >/dev/null
+}
+
+# Create a new script via the UI: es_newscript name (without extension; uses current language).
+es_newscript() {
+    pw run-code "async page => {
+        await page.getByRole('button', { name: 'New script' }).click()
+        await page.getByRole('textbox', { name: 'Script Name' }).fill('$1')
+        await page.getByRole('button', { name: 'CREATE' }).click()
+        await page.getByRole('tab', { name: '$1.py' }).waitFor()
+    }" >/dev/null
+}
+
+# Save the active script with Ctrl+S.
+es_save() { pw click .cm-content >/dev/null; pw press Control+s >/dev/null; }
+
+# Long tasks summary since a performance.now() timestamp.
+es_now() { pw --raw eval "performance.now()"; }
+es_longtasks() { pw --raw eval "JSON.stringify(window.__es.longTasksSince($1))"; }

@@ -70,6 +70,41 @@
         return realConnect.call(this, target, ...rest)
     }
 
+    // Track AudioBuffers: created count/bytes, and live bytes (via FinalizationRegistry, so force GC
+    // with CDP HeapProfiler.collectGarbage before reading for an accurate live figure).
+    es.buffers = { created: 0, createdBytes: 0, live: 0, liveBytes: 0 }
+    const finalizer = new FinalizationRegistry(bytes => { es.buffers.live--; es.buffers.liveBytes -= bytes })
+    const trackBuffer = buf => {
+        const bytes = buf.length * buf.numberOfChannels * 4
+        es.buffers.created++; es.buffers.createdBytes += bytes
+        es.buffers.live++; es.buffers.liveBytes += bytes
+        finalizer.register(buf, bytes)
+        return buf
+    }
+    const RealAudioBuffer = window.AudioBuffer
+    window.AudioBuffer = class extends RealAudioBuffer {
+        constructor(...args) { super(...args); trackBuffer(this) }
+    }
+    const realCreateBuffer = BaseAudioContext.prototype.createBuffer
+    BaseAudioContext.prototype.createBuffer = function (...args) { return trackBuffer(realCreateBuffer.apply(this, args)) }
+    const realDecode = BaseAudioContext.prototype.decodeAudioData
+    BaseAudioContext.prototype.decodeAudioData = function (...args) {
+        return realDecode.apply(this, args).then(trackBuffer)
+    }
+
+    // Main-thread long tasks (>50 ms), which show up as UI jank.
+    es.longTasks = []
+    try {
+        new PerformanceObserver(list => {
+            for (const e of list.getEntries()) es.longTasks.push({ start: Math.round(e.startTime), ms: Math.round(e.duration) })
+        }).observe({ type: "longtask", buffered: true })
+    } catch {}
+    // Summarize long tasks since a timestamp (performance.now()).
+    es.longTasksSince = since => {
+        const ts = es.longTasks.filter(t => t.start >= since)
+        return { count: ts.length, totalMs: ts.reduce((a, t) => a + t.ms, 0), maxMs: Math.max(0, ...ts.map(t => t.ms)) }
+    }
+
     // Probe output: RMS, peak, NaN/Infinity count over the last analyser window.
     es.probe = () => {
         const out = { state: es.ctx?.state, t: es.ctx?.currentTime }
@@ -88,6 +123,9 @@
             Object.assign(out, { underrunEvents: s.underrunEvents, underrunDuration: s.underrunDuration,
                 averageLatency: s.averageLatency })
         }
+        out.buffers = { ...es.buffers, createdMB: +(es.buffers.createdBytes / 2 ** 20).toFixed(1),
+            liveMB: +(es.buffers.liveBytes / 2 ** 20).toFixed(1) }
+        if (performance.memory) out.jsHeapMB = +(performance.memory.usedJSHeapSize / 2 ** 20).toFixed(1)
         out.created = { ...es.created }
         out.running = { ...es.sourcesRunning }
         return out
