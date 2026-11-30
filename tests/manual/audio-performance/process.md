@@ -171,3 +171,23 @@ production React is faster, but the per-frame O(clips) re-render remains.
    `Playhead`/`Header` via a subscription or ref), and/or memoize `Track`/`Clip`.
 4. Reduce per-effect overhead (experiment 2).
 5. The remaining items in `plan.md`.
+
+## 2026-11-30: Experiment 4, loop mode doubles the effect graph (NEW)
+
+Prompted by experiment 1: the first looped play already had 320 running `ConstantSourceNode`s, while
+the same script without loop had 160.
+
+`player.play()` pre-builds the next loop pass's entire graph as soon as the current pass starts
+(`play(loopStart, ...)` inside the `playStart` timer), so in loop mode **two full graphs are live all
+the time**: the playing one and the "upcoming" one, which waits up to a full loop length to start.
+
+Setup: fresh page, `stress.py` with `TRACKS=40`, `EFFECT="REVERB"`, single run (no re-runs), 5 s of playback.
+
+| loop | running ConstantSourceNodes | underruns/s | underrun fraction |
+|---|---|---|---|
+| off | 320 | 0 | 0 |
+| on | 640 | 187 | 1.00 (silent) |
+
+The idle upcoming graph costs about as much audio-thread time as the playing one, so loop mode halves the
+effect capacity even before any leak. This is separate from the leak and would remain after a
+`destroy()`-only fix. It supports reusing effect chains across loop passes instead of rebuilding them.
