@@ -100,8 +100,8 @@ Five representative effects, opened up (section 5 counts all 16). Each red Effec
 like these, and a track chains its effects in the order they were first set on it. Solid edges carry audio. Dotted
 edges are control signals: each orange box is one parameter (2 always-running `ConstantSourceNode`s + a gate, see
 3a), and it drives its target parameters **at audio rate**, every sample. Red nodes have at least one such
-parameter. "via inverter" means the signal passes through a gain of -1 first, so each wet/dry pair always sums to
-1. Every effect except VOLUME (and PAN, COMPRESSOR) shares the same wet/dry (MIX) and bypass (BYPASS) wrapper; only
+parameter. "via inverter" means the signal passes through a gain of -1 first, so each wet/dry pair always sums
+to 1. Every effect except VOLUME (and PAN, COMPRESSOR) shares the same wet/dry (MIX) and bypass (BYPASS) wrapper; only
 the middle differs.
 
 - [VOLUME](#volume-12-nodes-4-always-running-sources-3-audio-rate-params): 12 nodes, the base wrapper around one gain
