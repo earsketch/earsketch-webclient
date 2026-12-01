@@ -38,18 +38,20 @@ a fresh effect chain with `buildEffectGraph`. Effects are chained in the order t
 
 ### 1a. Project level
 
-Each track's effect chain ends in the shared mix gain. The mix runs through track 0's (the mix track's) effects
+Each track's clips feed its track gain, then its effect chain (red: its parameters are driven at audio
+rate, see 1b), which ends in the shared mix gain. The mix runs through track 0's (the mix track's) effects
 and then the shared output gain, which the player creates once and keeps for the whole page session.
 Node counts are per copy of the graph (from the table in section 4).
 
 ```mermaid
 flowchart LR
-    t1["Track 1<br/>1 track gain<br/>+ 1 source per clip repeat<br/>+ 12-65 nodes per effect"]:::dsp --> mix["mix gain<br/>1 node"]:::wrap
-    t2["Track 2<br/>same as Track 1"]:::dsp --> mix
-    tn["Track n<br/>same as Track 1"]:::dsp --> mix
-    mix --> m0["track 0 (mix track) effects<br/>0, or 12-65 nodes per effect"]:::dsp --> out["shared output gain<br/>1 node, lives for the whole page"]:::wrap --> dest(("speakers"))
+    t1["Track 1<br/>1 source per clip repeat<br/>+ 1 track gain"]:::dsp --> fx1["Track 1 effects<br/>12-65 nodes per effect"]:::ar --> mix["mix gain<br/>1 node"]:::wrap
+    t2["Track 2<br/>1 source per clip repeat<br/>+ 1 track gain"]:::dsp --> fx2["Track 2 effects<br/>12-65 nodes per effect"]:::ar --> mix
+    tn["Track n<br/>1 source per clip repeat<br/>+ 1 track gain"]:::dsp --> fxn["Track n effects<br/>12-65 nodes per effect"]:::ar --> mix
+    mix --> m0["track 0 (mix track) effects<br/>0, or 12-65 nodes per effect"]:::ar --> out["shared output gain<br/>1 node, lives for the whole page"]:::wrap --> dest(("speakers"))
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
 
 **Per graph:** `2 + Σ tracks (1 + clip repeats + effect nodes)`. A track with no effects is just its gain plus
