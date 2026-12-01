@@ -405,3 +405,23 @@ parameter values (Freeverb copied from the app with the same defaults, plain 0.5
 - Per instance: reverb ~1.23% -> ~0.88% of the real-time budget; a leak_demo track (VOLUME + REVERB) ~1.3% -> ~0.9%.
 - Constant parameters only cover unautomated parameters. Automated ones can schedule directly on the real
   `AudioParam` (see "Design: effect chain reuse" in plan.md), and live bypass then needs a different mechanism.
+
+## 2026-12-01: Experiment 8, slice-leak crash script
+
+`scripts/slice_crash.py` (saved to `claude20261130` as `slicecrash.py`): unseeded random `insertMediaSection`
+slices of one 2-measure 140 BPM loop, re-run repeatedly without playback.
+
+| setting | per run | run time |
+|---|---|---|
+| TEMPO 45 (every slice time-stretched ~3x), 400 slices | ~0.7 GB | ~9 s (audio prep ~8.5-9 s) |
+| TEMPO 140 (slices only copied), 2000 slices | ~1.15 GB | ~4-7 s (mostly Skulpt: ~3.2 s for 2000 API calls) |
+
+With TEMPO 140 / 2000 slices, 8 runs (~55 s) reached a 9,263 MB slice cache and 9,442 MB JS heap (16,000 slices).
+Chrome on this Mac had **not** crashed, so the stop was deliberate. Reloading freed it (heap back to 271 MB).
+A 4 GB Chromebook should run out within a few runs, which still needs checking on a device.
+
+Side observations:
+- Time-stretching long slices is slow: ~13 ms per second of input audio, vs ~3 ms for short slices in
+  experiment 5. This is consistent with stretch cost growing faster than input length.
+- 2000 `insertMediaSection` calls took ~3.2 s of script execution vs ~0.32 s for 1000 calls in experiment 5,
+  so the API calls may cost more than linearly in the number of clips (not investigated).
