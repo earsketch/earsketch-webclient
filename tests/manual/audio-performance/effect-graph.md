@@ -40,7 +40,7 @@ a fresh effect chain with `buildEffectGraph`. Effects are chained in the order t
 
 Each track's clips feed its track gain, then its effect chain (red: its parameters are driven at audio
 rate, see 1b), which ends in the shared mix gain. The mix runs through track 0's (the mix track's) effects
-and then the shared output gain, which the player creates once and keeps for the whole page session.
+and then the master volume (a gain node), which the player creates once and keeps for the whole page session.
 Node counts are per copy of the graph (from the table in section 4).
 
 ```mermaid
@@ -69,7 +69,7 @@ flowchart LR
         end
         mix --> m0a
     end
-    m0b --> out["Shared Output Gain<br/>+ 1 gain node"]:::wrap --> dest(("Speakers"))
+    m0b --> out["Master Volume<br/>+ 1 gain node"]:::wrap --> dest(("Speakers"))
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
@@ -130,7 +130,7 @@ flowchart LR
         mix --> z0_i
         z0_o --> z1_i
     end
-    z1_o --> out((Shared<br/>Output<br/>Gain)):::wrap --> dest(("Speakers"))
+    z1_o --> out((Master<br/>Volume)):::wrap --> dest(("Speakers"))
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
@@ -156,7 +156,7 @@ its clip sources; each effect adds 12 (VOLUME) to 65 (CHORUS) nodes; most effect
 
 Clip sources are created only for clips in the play range, and they stop and get released normally. The
 effect nodes are what accumulate: in loop mode everything in the dashed box exists twice (current pass + next pass), and
-until the leak is fixed every replaced copy stays connected to the shared output gain.
+until the leak is fixed every replaced copy stays connected to the master volume.
 
 ### 1b. Track level
 
@@ -332,7 +332,7 @@ flowchart LR
 None of these parameters change in `leak_demo.py`: every value is set once. All 23 could be plain values (stage 2).
 
 When a graph is replaced, `clearAudioGraph` stops the clip sources and sets gains to 0, but `Effect.destroy()`
-does nothing (except for pitchshift). The old chain stays connected to the shared output and its control sources
+does nothing (except for pitchshift). The old chain stays connected to the master volume and its control sources
 keep running. That is the leak (experiments 1 and 6).
 
 ---
