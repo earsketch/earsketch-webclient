@@ -38,10 +38,15 @@ a fresh effect chain with `buildEffectGraph`. Effects are chained in the order t
 
 ### 1a. Project level
 
-Each track's clips feed its track gain, then its effect chain (red: its parameters are driven at audio
-rate, see 1b), which ends in the shared mix gain. The mix runs through track 0's (the mix track's) effects
-and then the shared output gain, which the player creates once and keeps for the whole page session.
-Node counts are per copy of the graph (from the table in section 4).
+Each track's clip sources feed its track gain, then its effect chain, which ends in the shared mix gain. The
+mix runs through track 0's (the mix track's) effects and then the shared output gain, which the player creates
+once and keeps for the whole page session.
+
+The circles are a sketch of the real nodes, not a full count. Each effect box shows its kind of DSP and the
+wet/dry plumbing; the orange `c` circles stand for parameters (2 always-running `ConstantSourceNode`s + a gate
+each, see 2a) and dotted edges are control signals driving a red node's parameter at audio rate. Section 1b
+opens each effect up fully, and the box titles give the real node count (from the table in section 4). The
+example effects per track are arbitrary.
 
 ```mermaid
 ---
@@ -49,20 +54,107 @@ config:
   layout: dagre
 ---
 flowchart LR
-    subgraph rebuilt["Rebuilt on every Play, re-run, seek, and loop pass"]
+    %% Tracks are declared n, 2, 1 and the ⋮ hangs off Track 2's last effect: in Mermaid 11 dagre this
+    %% draws Track 1, Track 2, ⋮, Track n from top to bottom. Other orders put the rows out of sequence.
+    subgraph rebuilt["Rebuilt&nbsp;on&nbsp;every&nbsp;Play,&nbsp;re‑run,&nbsp;seek,&nbsp;and&nbsp;loop&nbsp;pass"]
         direction LR
-        t1["Track 1<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx1["Track 1 Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix["Mix Gain<br/>+ 1 gain node"]:::wrap
-        t2["Track 2<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx2["Track 2 Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix
-        gapT["⋮"]:::gap ~~~ gapF["⋮"]:::gap ~~~ mix
-        tn["Track n<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fxn["Track n Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix
-        mix --> m0["Track 0 Effects<br/>(Mix Track)<br/>+ 12-65 nodes per effect"]:::ar
+        subgraph Tc["Track n"]
+            cs0((src)):::dsp --> cg((gain)):::wrap
+        end
+        subgraph Fc["Track n Effects"]
+            subgraph Fc0["CHORUS: 65 nodes"]
+                c0_i((in)):::wrap --> c0_v1((delay)):::ar & c0_v2((delay)):::ar & c0_v3((delay)):::ar --> c0_w((wet)):::ar --> c0_o((out)):::wrap
+                c0_i --> c0_d((dry)):::ar --> c0_o
+                c0_l((LFO)):::csn -.-> c0_v1 & c0_v2 & c0_v3
+            end
+            subgraph Fc1["VOLUME: 12 nodes"]
+                c1_i((in)):::wrap --> c1_g((gain)):::ar --> c1_o((out)):::wrap
+                c1_i --> c1_d((dry)):::ar --> c1_o
+                c1_c1([c]):::csn -.-> c1_g
+                c1_c2([c]):::csn -.-> c1_d
+            end
+        end
+        subgraph Tb["Track 2"]
+            bs0((src)):::dsp & bs1((src)):::dsp --> bg((gain)):::wrap
+        end
+        subgraph Fb["Track 2 Effects"]
+            subgraph Fb0["DELAY: 22 nodes"]
+                b0_i((in)):::wrap --> b0_dl((delay)):::ar --> b0_w((wet)):::ar --> b0_o((out)):::wrap
+                b0_dl --> b0_fb((fb)):::ar --> b0_dl
+                b0_i --> b0_d((dry)):::ar --> b0_o
+                b0_c([c]):::csn -.-> b0_dl
+            end
+            subgraph Fb1["FILTER: 21 nodes"]
+                b1_i((in)):::wrap --> b1_f((lpf)):::ar --> b1_w((wet)):::ar --> b1_o((out)):::wrap
+                b1_i --> b1_d((dry)):::ar --> b1_o
+                b1_c([c]):::csn -.-> b1_f
+            end
+        end
+        subgraph Ta["Track 1"]
+            as0((src)):::dsp & as1((src)):::dsp & as2((src)):::dsp --> ag((gain)):::wrap
+        end
+        subgraph Fa["Track 1 Effects"]
+            subgraph Fa0["VOLUME: 12 nodes"]
+                a0_i((in)):::wrap --> a0_g((gain)):::ar --> a0_o((out)):::wrap
+                a0_i --> a0_d((dry)):::ar --> a0_o
+                a0_c1([c]):::csn -.-> a0_g
+                a0_c2([c]):::csn -.-> a0_d
+            end
+            subgraph Fa1["REVERB: 57 nodes"]
+                a1_i((in)):::wrap --> a1_f1((comb)):::ar & a1_f2((comb)):::ar & a1_f3((comb)):::ar --> a1_w((wet)):::ar --> a1_o((out)):::wrap
+                a1_i --> a1_d((dry)):::ar --> a1_o
+                a1_c([c]):::csn -.-> a1_f1 & a1_f2 & a1_f3
+            end
+        end
+        b1_o ~~~ gap["⋮"]:::gap ~~~ mix
+        cg --> c0_i
+        c0_o --> c1_i
+        c1_o --> mix
+        bg --> b0_i
+        b0_o --> b1_i
+        b1_o --> mix
+        ag --> a0_i
+        a0_o --> a1_i
+        a1_o --> mix
+        mix((Mix Gain)):::wrap
+        subgraph F0["Track 0 Effects (Mix Track)"]
+            subgraph Fz0["FILTER: 21 nodes"]
+                z0_i((in)):::wrap --> z0_f((lpf)):::ar --> z0_w((wet)):::ar --> z0_o((out)):::wrap
+                z0_i --> z0_d((dry)):::ar --> z0_o
+                z0_c([c]):::csn -.-> z0_f
+            end
+            subgraph Fz1["VOLUME: 12 nodes"]
+                z1_i((in)):::wrap --> z1_g((gain)):::ar --> z1_o((out)):::wrap
+                z1_i --> z1_d((dry)):::ar --> z1_o
+                z1_c1([c]):::csn -.-> z1_g
+                z1_c2([c]):::csn -.-> z1_d
+            end
+        end
+        mix --> z0_i
+        z0_o --> z1_i
     end
-    m0 --> out["Shared Output Gain<br/>+ 1 gain node"]:::wrap --> dest(("Speakers"))
+    z1_o --> out((Shared<br/>Output<br/>Gain)):::wrap --> dest(("Speakers"))
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
     classDef gap fill:none,stroke:none,font-size:24px
     style rebuilt fill:none,stroke:#6b7280,stroke-width:2px,stroke-dasharray:6 4
+    style Tc fill:#eff6ff,stroke:#2563eb
+    style Tb fill:#eff6ff,stroke:#2563eb
+    style Ta fill:#eff6ff,stroke:#2563eb
+    style Fc fill:#fff5f5,stroke:#dc2626
+    style Fb fill:#fff5f5,stroke:#dc2626
+    style Fa fill:#fff5f5,stroke:#dc2626
+    style F0 fill:#fff5f5,stroke:#dc2626
+    style Fc0 fill:#ffffff,stroke:#f87171
+    style Fc1 fill:#ffffff,stroke:#f87171
+    style Fb0 fill:#ffffff,stroke:#f87171
+    style Fb1 fill:#ffffff,stroke:#f87171
+    style Fa0 fill:#ffffff,stroke:#f87171
+    style Fa1 fill:#ffffff,stroke:#f87171
+    style Fz0 fill:#ffffff,stroke:#f87171
+    style Fz1 fill:#ffffff,stroke:#f87171
 ```
 
 **Per graph:** `2 + Σ tracks (1 + clip repeats + effect nodes)`. A track with no effects is just its gain plus
