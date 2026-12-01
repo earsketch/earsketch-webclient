@@ -53,7 +53,7 @@ flowchart LR
         tn["Track n<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fxn["Track n Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix
         mix --> m0["Track 0 Effects<br/>(Mix Track)<br/>+ 12-65 nodes per effect"]:::ar
     end
-    m0 --> out["Shared Output Gain<br/>+ 1 gain node, lives for the whole page"]:::wrap --> dest(("Speakers"))
+    m0 --> out["Shared Output Gain<br/>+ 1 gain node"]:::wrap --> dest(("Speakers"))
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
