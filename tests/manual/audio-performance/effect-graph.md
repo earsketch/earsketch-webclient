@@ -190,6 +190,51 @@ BYPASS parameter (from the base class), and every effect with a wet/dry mix also
 The naming is easy to misread. The `bypass` source inside every parameter is just the default value. It is
 unrelated to the effect's BYPASS *parameter* (2b), which is itself built from one of these 3-node parameters.
 
+#### Assessment: is two sources per parameter a good design?
+
+Clever, and it solves real problems, but it pays an always-on cost for a rare need. Reasonable for a
+prototype; the wrong default for a playback engine students run on Chromebooks.
+
+**What it does well.** One mechanism handles three awkward problems:
+
+1. **Instant per-parameter bypass in the DAW.** Closing the gate falls back to the default immediately; reopening
+   it resumes the automation exactly where it would be. Nothing is cancelled or rescheduled.
+2. **One schedule, many targets.** REVERB_DAMPFREQ drives 8 filters; its automation is scheduled once, on one
+   source, and fans out for free.
+3. **Derived values.** The wet/dry and bypass crossfades need `dry = 1 - wet`. Feeding the signal through a -1
+   gain makes that automatic for any automation shape.
+
+It is also uniform: every parameter of every effect is built the same way, which made 16 effects quick to write
+and consistently behaved.
+
+**What it costs:**
+
+- **Always on.** Every parameter pays 2 running sources and a gate, even when the script sets it once or never,
+  which is the common case.
+- **Everything at audio rate.** Even static filter frequencies recompute coefficients every sample. Experiment 7:
+  ~100% of VOLUME's cost and ~28% of REVERB's.
+- **Teardown must be perfect.** Sources that are never stopped keep the whole graph alive, so one missing
+  `destroy()` became the leak.
+- **Node count and readability.** Most of the ~320 plumbing nodes in a 10-track graph, and the code is harder to
+  follow (a `bypass` source that isn't the BYPASS parameter).
+
+**Each benefit is cheap to get another way:**
+
+| Need | Alternative | Runtime cost |
+|---|---|---|
+| Unchanging parameter | set `.value` directly | none |
+| Automation | `setValueAtTime` / `linearRampToValueAtTime` on the real parameter | only while ramping |
+| Fan-out to 8 targets | schedule the same events on each target | 8 scheduling calls instead of 1 |
+| `dry = 1 - wet` | schedule the complement on the dry gain | none; exact, because EarSketch only uses steps and linear ramps, and `1 - (linear ramp)` is a linear ramp |
+| DAW per-parameter bypass | cancel that parameter's schedule and set the default; on un-bypass, re-apply the saved schedule from the current time | a little JavaScript per click |
+
+The DAW bypass toggle is the one real loss: it moves from "flip a gate" to rescheduling logic. But that runs once per
+click, instead of every sample for every parameter.
+
+**Recommendation:** plain values by default, direct scheduling for automation, bypass handled in JavaScript
+(stage 2 in section 6). A middle ground keeps the two-source design only for parameters that are actually
+automated *and* bypassable in the DAW, but given the cost and the leak risk the simpler model is preferable.
+
 ### 2b. The `Effect` base wrapper: 5 gains + the BYPASS parameter = 8 nodes
 
 Crossfades between the dry input and the processed signal. An inverter makes `wet = 1 - dry`.
