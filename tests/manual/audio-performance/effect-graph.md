@@ -51,18 +51,17 @@ config:
 flowchart LR
     subgraph rebuilt["Rebuilt on every Play, re-run, seek, and loop pass"]
         direction LR
-        t1["Track 1<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx1a["Track 1 Effect 1<br/>+ 12-65 nodes"]:::ar --> fx1b["Track 1 Effect n<br/>+ 12-65 nodes"]:::ar --> fx1d["…"]:::dots --> mix["Mix Gain<br/>+ 1 gain node"]:::wrap
-        t2["Track 2<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx2a["Track 2 Effect 1<br/>+ 12-65 nodes"]:::ar --> fx2b["Track 2 Effect n<br/>+ 12-65 nodes"]:::ar --> fx2d["…"]:::dots --> mix
-        gapT["⋮"]:::gap ~~~ gapA["⋮"]:::gap ~~~ gapB["⋮"]:::gap ~~~ gapD[" "]:::gap ~~~ mix
-        tn["Track n<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fxna["Track n Effect 1<br/>+ 12-65 nodes"]:::ar --> fxnb["Track n Effect n<br/>+ 12-65 nodes"]:::ar --> fxnd["…"]:::dots --> mix
-        mix --> m0a["Track 0 Effect 1<br/>(Mix Track)<br/>+ 12-65 nodes"]:::ar --> m0b["Track 0 Effect n<br/>(Mix Track)<br/>+ 12-65 nodes"]:::ar --> m0d["…"]:::dots
+        t1["Track 1<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx1a["Track 1 Effect 1<br/>+ 12-65 nodes"]:::ar --> fx1b["Track 1 Effect n<br/>+ 12-65 nodes"]:::ar --> mix["Mix Gain<br/>+ 1 gain node"]:::wrap
+        t2["Track 2<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx2a["Track 2 Effect 1<br/>+ 12-65 nodes"]:::ar --> fx2b["Track 2 Effect n<br/>+ 12-65 nodes"]:::ar --> mix
+        gapT["⋮"]:::gap ~~~ gapA["⋮"]:::gap ~~~ gapB["⋮"]:::gap ~~~ mix
+        tn["Track n<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fxna["Track n Effect 1<br/>+ 12-65 nodes"]:::ar --> fxnb["Track n Effect n<br/>+ 12-65 nodes"]:::ar --> mix
+        mix --> m0a["Track 0 Effect 1<br/>(Mix Track)<br/>+ 12-65 nodes"]:::ar --> m0b["Track 0 Effect n<br/>(Mix Track)<br/>+ 12-65 nodes"]:::ar
     end
-    m0d --> out["Shared Output Gain<br/>+ 1 gain node"]:::wrap --> dest(("Speakers"))
+    m0b --> out["Shared Output Gain<br/>+ 1 gain node"]:::wrap --> dest(("Speakers"))
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
     classDef gap fill:none,stroke:none,font-size:24px
-    classDef dots fill:none,stroke:none,font-size:20px
     style rebuilt fill:none,stroke:#6b7280,stroke-width:2px,stroke-dasharray:6 4
 ```
 
