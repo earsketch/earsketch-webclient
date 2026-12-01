@@ -337,3 +337,35 @@ reverbs (80 reverbs) is past the single-play limit, so the first re-run already 
   first panel profile from that window were invalid and are not reported. Mitigations: dedicated
   session name, check `location.href`, and run Vite with `.claude/` excluded from watching
   (a wrapper config with `server.watch.ignored: ["**/.claude/**"]`).
+
+## 2026-12-01: Experiment 6, leak demo/benchmark script; leaked graphs only cost CPU while ringing
+
+Setup: worktree `../earsketch-webclient-audio-perf` on this branch, dev server :8891, `playwright-cli` session
+`claude-earsketch-perf` (guarded helper), logged in as `claude20261130` (script saved as `leakdemo.py`).
+
+`scripts/leak_demo.py`: 1 measure at 200 BPM, `TRACKS` tracks each with VOLUME + REVERB, fixed sound, no randomness.
+Loop on + Play, no re-runs. **Every loop pass leaks one graph** (the player builds the next pass and clearAudioGraph
+doesn't release the old one), so the leak happens without any user action.
+
+| TRACKS | first dropouts | Silent | leaked graphs by then | recovered after Pause |
+|---|---|---|---|---|
+| 8 | never in 30 s | never | 27 | n/a |
+| 15 | 5 s | 6 s | 6 | 22 s |
+| 20 | 4 s | 5 s | 5 | 23 s |
+| 25 | 3 s | 4 s | 4 | ~15 s |
+
+**Correction: leaked graphs don't cost CPU forever.** Their nodes are never released (the
+ConstantSourceNodes keep running, so the panel still counts them), but their audio-thread cost lasts only while
+their effect tails ring. After that Chrome stops processing nodes whose input has stayed silent. Evidence: 27 leaked
+8-reverb graphs (216 reverbs) caused no dropouts, and after Pause the 15-25 track runs recovered **on their own**
+after ~15-23 s while still counting 4-8 leaked graphs. Recovery is slow because while overloaded the audio thread
+renders less audio per wall-clock second, so tails take longer to decay.
+
+Revised mechanism for "garbles, pops, then silence": during looping/live coding a graph leaks on every pass and
+re-run, and their ringing tails overlap. Once the overlap passes the audio budget, rendering slows, which stretches
+the tails further, so it stays overloaded as long as the user keeps playing. Earlier statements that pause
+"changes nothing" and "only a reload helps" were based on measurements taken within seconds of pausing. Waiting
+~20 s paused also recovers, but users who keep looping or re-running never reach that point.
+
+Benchmark: with `TRACKS = 15`, seconds from Play until Silent (6 s today). Fixed = never Silent, graphs stay at 2,
+and Pause goes quiet immediately. Updated the Debug panel's "Effect graphs running" help text accordingly.
