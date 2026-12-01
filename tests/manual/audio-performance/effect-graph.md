@@ -21,6 +21,8 @@ flowchart LR
     wrap["Wrapper gain: bypass / wet-dry plumbing"]:::wrap
     csn(["ConstantSourceNode: control signal, always running"]):::csn
     ar["Node whose parameter is driven at audio rate"]:::ar
+    dsp -->|"solid: audio"| wrap
+    csn -.->|"dotted: control signal into a parameter"| ar
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
@@ -33,18 +35,60 @@ flowchart LR
 
 Every `player.play()` (each Play, re-run, seek, **and loop pass**) calls `playTrack` for every track, which builds
 a fresh effect chain with `buildEffectGraph`. Effects are chained in the order they were first set on the track.
+Each clip repetition is its own source node, and all of a track's sources feed the track gain.
+
+Below is one `leak_demo.py` track (VOLUME then REVERB) with every effect opened up. Solid edges carry audio. Dotted
+edges are control signals: each orange box is one parameter (2 always-running `ConstantSourceNode`s + a gate,
+see 2a), and it drives its target parameters **at audio rate**, every sample. Red nodes have at least one such
+parameter. "via inverter" means the signal passes through a gain of -1 first, so that `wet = 1 - dry`.
 
 ```mermaid
 flowchart LR
-    subgraph track["Track n (built again on every play / loop pass)"]
-        c1["clip source"]:::dsp --> tg["track gain"]:::wrap
-        c2["clip source"]:::dsp --> tg
-        tg --> e1["effect 1 (e.g. VOLUME)"]:::dsp --> e2["effect 2 (e.g. REVERB)"]:::dsp
+    subgraph track["Track n: built again on every play / re-run / loop pass"]
+        direction LR
+        c1["clip source<br/>(repeat 1)"]:::dsp --> tg["track gain"]:::wrap
+        c2["clip source<br/>(repeat 2)"]:::dsp --> tg
+
+        subgraph VOL["VOLUME: 12 nodes"]
+            direction LR
+            vin["input"]:::wrap --> vgain["volume gain"]:::ar --> vwet["bypass (wet)"]:::ar --> vout["out"]:::wrap
+            vin --> vdry["bypassDry"]:::ar --> vout
+            vGAIN(["GAIN"]):::csn -.-> vgain
+            vBYP(["BYPASS"]):::csn -.-> vdry
+            vBYP -.->|"via inverter"| vwet
+        end
+
+        subgraph REV["REVERB: 57 nodes"]
+            direction LR
+            rin["input"]:::wrap --> fv["Freeverb<br/>8 combs: lowpass + feedback gain each<br/>8 allpass, routing"]:::ar --> rwet["wetLevel"]:::ar --> rbyp["bypass (wet)"]:::ar --> rout["out"]:::wrap
+            rin --> rdry["dryLevel"]:::ar --> rbyp
+            rin --> rbdry["bypassDry"]:::ar --> rout
+            rDAMP(["REVERB_DAMPFREQ"]):::csn -.->|"x8 lowpass frequency"| fv
+            rTIME(["REVERB_TIME"]):::csn -.->|"x8 feedback gain"| fv
+            rMIX(["MIX"]):::csn -.-> rwet
+            rMIX -.->|"via inverter"| rdry
+            rBYP(["BYPASS"]):::csn -.-> rbdry
+            rBYP -.->|"via inverter"| rbyp
+        end
+
+        tg --> vin
+        vout --> rin
     end
-    e2 --> mix["mix gain"]:::wrap --> m0["track 0 (mix track) effects"]:::dsp --> out["shared output gain"]:::wrap --> dest(("speakers"))
+    rout --> mix["mix gain"]:::wrap --> m0["track 0 (mix track) effects"]:::dsp --> out["shared output gain"]:::wrap --> dest(("speakers"))
+
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
+
+| Per track | VOLUME | REVERB | Total |
+|---|---|---|---|
+| Control-signal parameters (orange) | 2 | 4 | 6 |
+| Always-running `ConstantSourceNode`s | 4 | 8 | **12** |
+| AudioParams driven at audio rate | 3 gains | 12 gains + 8 lowpass frequencies | **23** |
+
+None of these parameters change in `leak_demo.py`: every value is set once. All 23 could be plain values (stage 2).
 
 When a graph is replaced, `clearAudioGraph` stops the clip sources and sets gains to 0, but `Effect.destroy()`
 does nothing (except for pitchshift). The old chain stays connected to the shared output and its control sources
