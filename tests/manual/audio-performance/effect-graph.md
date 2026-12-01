@@ -52,13 +52,13 @@ flowchart LR
     subgraph rebuilt["Rebuilt&nbsp;on&nbsp;every&nbsp;Play,&nbsp;re‑run,&nbsp;seek,&nbsp;and&nbsp;loop&nbsp;pass"]
         direction LR
         subgraph R1["Track 1"]
-            t1["Clips<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx1a["Effect 1<br/>+ 12-65 nodes"]:::ar --> fx1b["Effect n<br/>+ 12-65 nodes"]:::ar
+            t1["Clips<br/>+ n source nodes (one per repeat)<br/>+ 1 gain node"]:::dsp --> fx1a["Effect 1<br/>+ 12-65 nodes"]:::ar --> fx1b["Effect n<br/>+ 12-65 nodes"]:::ar
         end
         subgraph R2["Track 2"]
-            t2["Clips<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx2a["Effect 1<br/>+ 12-65 nodes"]:::ar --> fx2b["Effect n<br/>+ 12-65 nodes"]:::ar
+            t2["Clips<br/>+ n source nodes (one per repeat)<br/>+ 1 gain node"]:::dsp --> fx2a["Effect 1<br/>+ 12-65 nodes"]:::ar --> fx2b["Effect n<br/>+ 12-65 nodes"]:::ar
         end
         subgraph Rn["Track n"]
-            tn["Clips<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fxna["Effect 1<br/>+ 12-65 nodes"]:::ar --> fxnb["Effect n<br/>+ 12-65 nodes"]:::ar
+            tn["Clips<br/>+ n source nodes (one per repeat)<br/>+ 1 gain node"]:::dsp --> fxna["Effect 1<br/>+ 12-65 nodes"]:::ar --> fxnb["Effect n<br/>+ 12-65 nodes"]:::ar
         end
         fx1b --> mix
         fx2b --> mix
