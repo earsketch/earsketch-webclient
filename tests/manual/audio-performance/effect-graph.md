@@ -154,9 +154,9 @@ config:
   layout: dagre
 ---
 flowchart LR
-    c1["clip source<br/>(repeat 1)"]:::dsp --> tg["track gain"]:::wrap
-    c2["clip source<br/>(repeat 2)"]:::dsp --> tg
-    tg --> e1["effect 1<br/>(e.g. VOLUME)"]:::ar --> e2["effect 2<br/>(e.g. REVERB)"]:::ar --> en["...more effects"]:::ar --> mix["to Mix Gain (1a)"]:::wrap
+    c1["Clip Source<br/>(Repeat 1)"]:::dsp --> tg["Track Gain"]:::dsp
+    c2["Clip Source<br/>(Repeat 2)"]:::dsp --> tg
+    tg --> e1["Effect 1<br/>(e.g. VOLUME)"]:::ar --> e2["Effect 2<br/>(e.g. REVERB)"]:::ar --> en["...More Effects"]:::ar --> mix["To Mix Gain (1a)"]:::wrap
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
