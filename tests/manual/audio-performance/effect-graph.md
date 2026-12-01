@@ -80,43 +80,163 @@ until the leak is fixed every replaced copy stays connected to the shared output
 
 ### 1b. Track level
 
-One `leak_demo.py` track (VOLUME then REVERB) with every effect opened up. Each clip repetition is its own source
-node, and all of a track's sources feed the track gain. Solid edges carry audio. Dotted edges are control signals:
-each orange box is one parameter (2 always-running `ConstantSourceNode`s + a gate, see 2a), and it drives its target
-parameters **at audio rate**, every sample. Red nodes have at least one such parameter. "via inverter" means the
-signal passes through a gain of -1 first, so that `wet = 1 - dry`.
+A track's clip sources (one per clip repetition) all feed the track gain, then the effects in the order they were
+first set on the track, then the Mix Gain.
 
 ```mermaid
+---
+config:
+  layout: dagre
+---
 flowchart LR
     c1["clip source<br/>(repeat 1)"]:::dsp --> tg["track gain"]:::wrap
     c2["clip source<br/>(repeat 2)"]:::dsp --> tg
+    tg --> e1["effect 1<br/>(e.g. VOLUME)"]:::ar --> e2["effect 2<br/>(e.g. REVERB)"]:::ar --> en["...more effects"]:::ar --> mix["to Mix Gain (1a)"]:::wrap
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
 
-    subgraph VOL["VOLUME: 12 nodes"]
-        direction LR
-        vin["input"]:::wrap --> vgain["volume gain"]:::ar --> vwet["bypass (wet)"]:::ar --> vout["out"]:::wrap
-        vin --> vdry["bypassDry"]:::ar --> vout
-        vGAIN(["GAIN"]):::csn -.-> vgain
-        vBYP(["BYPASS"]):::csn -.-> vdry
-        vBYP -.->|"via inverter"| vwet
-    end
+#### Inside each effect
 
-    subgraph REV["REVERB: 57 nodes"]
-        direction LR
-        rin["input"]:::wrap --> fv["Freeverb<br/>8 combs: lowpass + feedback gain each<br/>8 allpass, routing"]:::ar --> rwet["wetLevel"]:::ar --> rbyp["bypass (wet)"]:::ar --> rout["out"]:::wrap
-        rin --> rdry["dryLevel"]:::ar --> rbyp
-        rin --> rbdry["bypassDry"]:::ar --> rout
-        rDAMP(["REVERB_DAMPFREQ"]):::csn -.->|"x8 lowpass frequency"| fv
-        rTIME(["REVERB_TIME"]):::csn -.->|"x8 feedback gain"| fv
-        rMIX(["MIX"]):::csn -.-> rwet
-        rMIX -.->|"via inverter"| rdry
-        rBYP(["BYPASS"]):::csn -.-> rbdry
-        rBYP -.->|"via inverter"| rbyp
-    end
+Representative effects, opened up. Solid edges carry audio. Dotted edges are control signals: each orange box is one
+parameter (2 always-running `ConstantSourceNode`s + a gate, see 2a), and it drives its target parameters **at audio
+rate**, every sample. Red nodes have at least one such parameter. "via inverter" means the signal passes through a
+gain of -1 first, so each wet/dry pair always sums to 1. Every effect except VOLUME (and PAN, COMPRESSOR) shares the same
+wet/dry (MIX) and bypass (BYPASS) wrapper; only the middle differs.
 
-    tg --> vin
-    vout --> rin
-    rout --> mix["to mix gain (1a)"]:::wrap
+##### VOLUME: 12 nodes, 4 always-running sources, 3 audio-rate params
 
+The base wrapper (BYPASS) around a single gain. No MIX.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    vin["input"]:::wrap --> vgain["volume gain"]:::ar --> vwet["bypass (wet)"]:::ar --> vout["out"]:::wrap
+    vin --> vdry["bypassDry"]:::ar --> vout
+    vGAIN(["GAIN"]):::csn -.-> vgain
+    vBYP(["BYPASS"]):::csn -.-> vdry
+    vBYP -.->|"via inverter"| vwet
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+##### FILTER: 21 nodes, 8 sources, 4 audio-rate gains + 2 biquad params
+
+One lowpass biquad. Its frequency and Q are driven at audio rate, so the filter recomputes its coefficients every
+sample even when they never change. BANDPASS and WAH look the same with a bandpass filter.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    fin["input"]:::wrap --> fbq["lowpass biquad"]:::ar
+    fbq --> fwet["wetLevel"]:::ar --> fbyp["bypass (wet)"]:::ar --> fout["out"]:::wrap
+    fin --> fdry["dryLevel"]:::ar --> fbyp
+    fin --> fbdry["bypassDry"]:::ar --> fout
+    fFREQ(["FILTER_FREQ"]):::csn -.->|"frequency"| fbq
+    fRES(["FILTER_RESONANCE"]):::csn -.->|"Q"| fbq
+    fMIX(["MIX"]):::csn -.-> fwet
+    fMIX -.->|"via inverter"| fdry
+    fBYP(["BYPASS"]):::csn -.-> fbdry
+    fBYP -.->|"via inverter"| fbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+##### REVERB: 57 nodes, 8 sources, 12 audio-rate gains + 8 biquad frequencies
+
+Freeverb: 37 nodes of real DSP (section 5 has the full graph). REVERB_TIME and REVERB_DAMPFREQ each fan out to all 8
+comb filters.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    rin["input"]:::wrap --> rfv["Freeverb<br/>8 combs: delay + lowpass + feedback gain each<br/>8 allpass, splitter, merger, highpass"]:::ar
+    rfv --> rwet["wetLevel"]:::ar --> rbyp["bypass (wet)"]:::ar --> rout["out"]:::wrap
+    rin --> rdry["dryLevel"]:::ar --> rbyp
+    rin --> rbdry["bypassDry"]:::ar --> rout
+    rDAMP(["REVERB_DAMPFREQ"]):::csn -.->|"x8 lowpass frequency"| rfv
+    rTIME(["REVERB_TIME"]):::csn -.->|"x8 feedback gain"| rfv
+    rMIX(["MIX"]):::csn -.-> rwet
+    rMIX -.->|"via inverter"| rdry
+    rBYP(["BYPASS"]):::csn -.-> rbdry
+    rBYP -.->|"via inverter"| rbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+##### DELAY: 22 nodes, 8 sources, 5 audio-rate gains + 1 delayTime
+
+A delay line with a feedback loop. Driving `delayTime` at audio rate makes the delay interpolate its read position
+every sample. (The delay is created with the default 1 s maximum, though DELAY_TIME accepts up to 4 s.)
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    din["input"]:::wrap --> ddl["delay"]:::ar
+    ddl --> dwet["wetLevel"]:::ar --> dbyp["bypass (wet)"]:::ar --> dout["out"]:::wrap
+    din --> ddry["dryLevel"]:::ar --> dbyp
+    din --> dbdry["bypassDry"]:::ar --> dout
+    ddl --> dfb["feedback gain"]:::ar --> ddl
+    dTIME(["DELAY_TIME"]):::csn -.->|"delayTime"| ddl
+    dFB(["DELAY_FEEDBACK"]):::csn -.->|"gain"| dfb
+    dMIX(["MIX"]):::csn -.-> dwet
+    dMIX -.->|"via inverter"| ddry
+    dBYP(["BYPASS"]):::csn -.-> dbdry
+    dBYP -.->|"via inverter"| dbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+##### CHORUS: 65 nodes, 26 sources + 1 LFO, 13 audio-rate gains + 8 delayTimes + 1 oscillator frequency
+
+8 delay voices, always all built, each with its own voice gain parameter (2 sources each), so 16 of the 26 sources
+are voice gains. CHORUS_NUMVOICES only sets voice gains; voices left at 0 still run. Each voice's delay time is
+CHORUS_LENGTH plus an LFO wobble, which is the one place audio-rate control is actually needed. FLANGER and PHASER
+use the same LFO pattern.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    cin["input"]:::wrap --> cdl["8 delays<br/>(one per voice)"]:::ar
+    cvg --> cwet["wetLevel"]:::ar --> cbyp["bypass (wet)"]:::ar --> cout["out"]:::wrap
+    cin --> cdry["dryLevel"]:::ar --> cbyp
+    cin --> cbdry["bypassDry"]:::ar --> cout
+    cdl --> cvg["8 voice gains"]:::ar
+    clfo(["LFO oscillator<br/>(always running)"]):::csn --> clg["LFO depth gain"]:::ar
+    clg -.->|"x8 delayTime"| cdl
+    cLEN(["CHORUS_LENGTH"]):::csn -.->|"x8 delayTime"| cdl
+    cRATE(["CHORUS_RATE"]):::csn -.->|"frequency"| clfo
+    cMOD(["CHORUS_MOD"]):::csn -.->|"gain"| clg
+    cVOICE(["8 voice params<br/>(CHORUS_NUMVOICES)"]):::csn -.->|"x8 gain"| cvg
+    cMIX(["MIX"]):::csn -.-> cwet
+    cMIX -.->|"via inverter"| cdry
+    cBYP(["BYPASS"]):::csn -.-> cbdry
+    cBYP -.->|"via inverter"| cbyp
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
