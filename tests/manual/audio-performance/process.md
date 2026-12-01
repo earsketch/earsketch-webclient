@@ -601,7 +601,7 @@ Listening files (scratchpad, not committed): the 4-sound mix through the live pa
   cleaner, quieter one (or the reverse surprise). It isn't a brick wall: export peaks still reach +1.5 to +3.8 dB
   and are hard-clipped by the encoder, mildly.
 - **The master volume slider helps live playback**, because the clip happens after it. But it starts at its
-  maximum (0 dB) and resets on every play (`DAW.tsx`: "player does not preserve volume state between plays").
+  maximum (0 dB) and is React state, so it's back at 0 dB after every page load (it is re-applied on each play).
   Per-track `setEffect(VOLUME, GAIN, -x)` also works but students rarely use it.
 - **Fix options (not implemented):**
   1. Put the same mix-bus limiter on live playback, so playback matches export (one `DynamicsCompressorNode`,
