@@ -49,20 +49,35 @@ config:
   layout: dagre
 ---
 flowchart LR
-    subgraph rebuilt["Rebuilt on every Play, re-run, seek, and loop pass"]
+    subgraph rebuilt["Rebuilt&nbsp;on&nbsp;every&nbsp;Play,&nbsp;re‑run,&nbsp;seek,&nbsp;and&nbsp;loop&nbsp;pass"]
         direction LR
-        t1["Track 1<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx1a["Track 1 Effect 1<br/>+ 12-65 nodes"]:::ar --> fx1b["Track 1 Effect n<br/>+ 12-65 nodes"]:::ar --> mix["Mix Gain<br/>+ 1 gain node"]:::wrap
-        t2["Track 2<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx2a["Track 2 Effect 1<br/>+ 12-65 nodes"]:::ar --> fx2b["Track 2 Effect n<br/>+ 12-65 nodes"]:::ar --> mix
-        gapT["⋮"]:::gap ~~~ gapA["⋮"]:::gap ~~~ gapB["⋮"]:::gap ~~~ mix
-        tn["Track n<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fxna["Track n Effect 1<br/>+ 12-65 nodes"]:::ar --> fxnb["Track n Effect n<br/>+ 12-65 nodes"]:::ar --> mix
-        mix --> m0a["Track 0 Effect 1<br/>(Mix Track)<br/>+ 12-65 nodes"]:::ar --> m0b["Track 0 Effect n<br/>(Mix Track)<br/>+ 12-65 nodes"]:::ar
+        subgraph R1["Track 1"]
+            t1["Clips<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx1a["Effect 1<br/>+ 12-65 nodes"]:::ar --> fx1b["Effect n<br/>+ 12-65 nodes"]:::ar
+        end
+        subgraph R2["Track 2"]
+            t2["Clips<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx2a["Effect 1<br/>+ 12-65 nodes"]:::ar --> fx2b["Effect n<br/>+ 12-65 nodes"]:::ar
+        end
+        subgraph Rn["Track n"]
+            tn["Clips<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fxna["Effect 1<br/>+ 12-65 nodes"]:::ar --> fxnb["Effect n<br/>+ 12-65 nodes"]:::ar
+        end
+        fx1b --> mix
+        fx2b --> mix
+        fxnb --> mix
+        mix["Mix Gain<br/>+ 1 gain node"]:::wrap
+        subgraph R0["Track 0 (Mix Track)"]
+            m0a["Effect 1<br/>+ 12-65 nodes"]:::ar --> m0b["Effect n<br/>+ 12-65 nodes"]:::ar
+        end
+        mix --> m0a
     end
     m0b --> out["Shared Output Gain<br/>+ 1 gain node"]:::wrap --> dest(("Speakers"))
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
-    classDef gap fill:none,stroke:none,font-size:24px
     style rebuilt fill:none,stroke:#6b7280,stroke-width:2px,stroke-dasharray:6 4
+    style R1 fill:none,stroke:#9ca3af,stroke-width:1.5px
+    style R2 fill:none,stroke:#9ca3af,stroke-width:1.5px
+    style Rn fill:none,stroke:#9ca3af,stroke-width:1.5px
+    style R0 fill:none,stroke:#9ca3af,stroke-width:1.5px
 ```
 
 The same path for one track, with the nodes inside each box sketched as circles (not a full count). Each
