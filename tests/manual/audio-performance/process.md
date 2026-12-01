@@ -512,3 +512,102 @@ LFO rows are from the rerun; the other rows agreed with the first run within 3%.
 - Harness note: each OfflineAudioContext loads its own copy of the pitchshift WASM worklet. After many contexts,
   Chrome sometimes failed to register the processor and the node constructor threw. The page now loads the
   worklet only for the pitchshift cases and retries on a fresh context.
+
+## 2026-12-01: Experiment 10, amplitude: what happens when many loud tracks are summed
+
+Question: many sounds (e.g. the `DUBSTEP_BASS_WOBBLE_` folder) are mastered close to full scale. What does
+Web Audio do when a script stacks several of them at full volume?
+
+Tool: `bench/amplitude.js`, imported into the running app (`await import("/tests/manual/audio-performance/bench/amplitude.js")`).
+`soundLevels(prefix)` and `librarySample(n)` decode sounds and report peak/RMS. `mixSweep` runs a generated
+script (N tracks, one `fitMedia` each, 4 measures at 140 BPM) and renders it twice:
+- **live**: the real-time playback graph (`playTrack` as `player.ts` wires it, master volume at its default 0 dB), rendered offline;
+- **export**: `renderBuffer`, which is what WAV/MP3/FLAC export uses.
+
+Results JSON: `bench/amplitude-results-2026-12-01.json`.
+
+### How the code handles level
+
+- **Inside the graph nothing clips.** Web Audio sums in 32-bit float. Track gains, the mix gain and the master
+  gain are all 1 (the DAW volume slider maxes out at 0 dB), so N tracks peak at up to N times a single sound.
+  The live renders below reached +22 dBFS (12.6x full scale) with no error and no warning.
+- **Live playback has no limiter.** `player.ts` connects the master `out` gain straight to `context.destination`.
+  Anything over +/-1 is clipped at the output. In Blink's realtime destination code, samples are passed to the
+  device unclamped (`audio_destination.cc`, `realtime_audio_destination_handler.cc`). The hard clip happens
+  in the platform output layer or the DAC, and full scale can't be exceeded either way. I modeled live playback
+  as a hard clip at +/-1. The exact clip point (Chrome media layer vs. CoreAudio) wasn't verified.
+- **Exports get a "limiter" that playback doesn't.** `renderBuffer` passes `useLimiter = true` to `playTrack`,
+  which inserts a `DynamicsCompressorNode` on the mix (threshold -1 dB, knee 0, attack 0, release 0.1 s,
+  `ratio = 10000`). The spec caps ratio at 20 (verified: Chrome reads back 20), so it's a 20:1 compressor, not a
+  brick wall. Its output can still exceed full scale, and the export encoders then hard-clip
+  (`floatToInt16` clamps to +/-1). It sits before the mix track's (track 0) effects (there's a TODO about this),
+  so master effects can push the level up again after it.
+
+### 10a. Source levels
+
+`DUBSTEP_BASS_WOBBLE_001`-`046`: peaks -0.3 to -6.8 dBFS (not exactly 1.0, but most within 4 dB), RMS -10.7 to
+-20 dBFS. These are very dense sounds (crest factor ~11 dB).
+
+Random sample of 120 standard sounds: median peak -5.8 dBFS, **25% peak within 1 dB of full scale**, 35% within
+3 dB. RMS median -24.9, upper quartile -17.7, loudest -8.9 (`ELECTRO_STARLEAD_001`). So hot sounds are common
+across the library, not just in the dubstep folder.
+
+### 10b. Mix sweeps
+
+"over" = share of samples beyond +/-1 (changed by the final hard clip). "clip distortion" = energy the hard clip
+removes, relative to the signal. Around -20 dB it's clearly audible crunch; below about -50 dB it's inaudible.
+
+**N copies of `DUBSTEP_BASS_WOBBLE_001`, in phase (worst case):**
+
+| N | live peak | live RMS | live over | live clip distortion | export peak | export over | export clip distortion |
+|---|---|---|---|---|---|---|---|
+| 1 | -2.2 dB | -13.2 | 0% | none | -1.6 dB | 0% | none |
+| 2 | +3.8 dB | -7.2 | 1.8% | -28 dB | +0.5 dB | 0.11% | -55 dB |
+| 4 | +9.9 dB | -1.1 | 27% | -10 dB | +1.5 dB | 0.77% | -38 dB |
+| 8 | +15.9 dB | +4.9 | 56% | -4 dB | +2.6 dB | 1.7% | -31 dB |
+| 16 | +21.9 dB | +10.9 | 75% | -2 dB | +3.8 dB | 2.9% | -26 dB |
+
+**N different wobble sounds (001, 002, ...):**
+
+| N | live peak | live RMS | live over | live clip distortion | export peak | export over | export clip distortion |
+|---|---|---|---|---|---|---|---|
+| 1 | -2.2 dB | -13.2 | 0% | none | -1.6 dB | 0% | none |
+| 2 | +1.8 dB | -11.1 | 0.02% | -51 dB | +0.2 dB | 0% | -76 dB |
+| 4 | +5.3 dB | -9.2 | 0.42% | -31 dB | +0.7 dB | 0.03% | -59 dB |
+| 8 | +6.7 dB | -5.9 | 4.8% | -19 dB | +1.0 dB | 0.17% | -47 dB |
+| 16 | +10.2 dB | -2.5 | 18% | -12 dB | +1.6 dB | 0.38% | -41 dB |
+
+**A plausible song: loud sounds from different folders** (`RD_UK_HOUSE_MAINBEAT_21`, `RD_ROCK_POPELECTRICBASS_22`,
+`ELECTRO_STARLEAD_001`, `TECHNO_MAINLOOP_004`, `DUBSTEP_BASS_WOBBLE_001`, `RD_ROCK_POPELECTRICBASS_13`):
+
+| N | live peak | live RMS | live over | live clip distortion | export peak | export over | export clip distortion |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.0 dB | -10.3 | 0% | none | -0.1 dB | 0% | none |
+| 2 | +5.3 dB | -7.0 | 3.9% | -19 dB | +0.7 dB | 0.11% | -57 dB |
+| 4 | +11.0 dB | -4.1 | 10% | -12 dB | +1.5 dB | 0.21% | -45 dB |
+| 6 | +11.9 dB | -2.7 | 16% | -11 dB | +1.8 dB | 0.33% | -42 dB |
+
+Listening files (scratchpad, not committed): the 4-sound mix through the live path vs. export, plus one track alone.
+
+### Observations
+
+- **Live playback distorts with as few as 2 loud tracks.** Drums + bass already clip 4% of samples with
+  -19 dB of clip distortion. At 4 tracks it's 10% and -12 dB, which is plainly crunchy. Identical sounds stacked
+  in phase are worst: 4 copies clip 27% of samples, 16 copies turn it into a near square wave (75%).
+- **Different sounds clip less than copies**, because their peaks don't line up. Even so, level still grows about
+  +3 dB per doubling of tracks (RMS), and peaks grow faster.
+- **Export sounds different from playback.** The export compressor holds RMS near -8.5 dBFS whatever N is, and
+  keeps clip distortion at -40 to -60 dB. So a student hears a crunchy mix in the browser and downloads a
+  cleaner, quieter one (or the reverse surprise). It isn't a brick wall: export peaks still reach +1.5 to +3.8 dB
+  and are hard-clipped by the encoder, mildly.
+- **The master volume slider helps live playback**, because the clip happens after it. But it starts at its
+  maximum (0 dB) and resets on every play (`DAW.tsx`: "player does not preserve volume state between plays").
+  Per-track `setEffect(VOLUME, GAIN, -x)` also works but students rarely use it.
+- **Fix options (not implemented):**
+  1. Put the same mix-bus limiter on live playback, so playback matches export (one `DynamicsCompressorNode`,
+     ~2 ms/s from experiment 9, negligible). Better still, put it after the mix track's effects, as the TODO says.
+  2. Make it an actual limiter. `DynamicsCompressorNode` can't do more than 20:1. Options: a lower threshold
+     (e.g. -6 dB) plus a `WaveShaperNode` soft clip after it, or an AudioWorklet lookahead limiter.
+  3. Give the mix headroom, e.g. a mix gain of 1/sqrt(N tracks) or a fixed -6 dB. Simpler, but it makes
+     single-track scripts quieter, and stacked identical sounds still clip.
+  4. Show a clip indicator or meter in the DAW so students can see why it sounds bad.
