@@ -7,7 +7,7 @@ and `src/audio/common.ts`. Measurements are from `process.md` (experiments 2, 6 
 Contents:
 
 1. [Where effects sit in playback](#1-where-effects-sit-in-playback)
-2. [Inside a few example effects](#2-inside-a-few-example-effects)
+2. [Inside every effect](#2-inside-every-effect)
 3. [The building blocks](#3-the-building-blocks)
 4. [What "audio rate" means here](#4-what-audio-rate-means-here)
 5. [Every effect, counted](#5-every-effect-counted)
@@ -94,20 +94,31 @@ until the leak is fixed every replaced copy stays connected to the master volume
 
 ---
 
-## 2. Inside a few example effects
+## 2. Inside every effect
 
-Five representative effects, opened up (section 5 counts all 16). Each red Effect box in section 1 is an effect
-like these, and a track chains its effects in the order they were first set on it. Solid edges carry audio. Dotted
-edges are control signals: each orange box is one parameter (2 always-running `ConstantSourceNode`s + a gate, see
-3a), and it drives its target parameters **at audio rate**, every sample. Red nodes have at least one such
-parameter. "via inverter" means the signal passes through a gain of -1 first, so each wet/dry pair always sums
-to 1. Every effect except VOLUME (and PAN, COMPRESSOR) shares the same wet/dry (MIX) and bypass (BYPASS) wrapper; only
-the middle differs.
+All 16 effects, opened up, in the same order as the table in section 5. Each red Effect box in section 1 is an
+effect like these, and a track chains its effects in the order they were first set on it. Solid edges carry audio.
+Dotted edges are control signals: each orange box is one parameter (2 always-running `ConstantSourceNode`s + a
+gate, see 3a), and it drives its target parameters **at audio rate**, every sample. Red nodes have at least one
+such parameter. "via inverter" means the signal passes through a gain of -1 first, so each wet/dry pair always sums
+to 1. Every effect except VOLUME, PAN and COMPRESSOR shares the same wet/dry (MIX) and bypass (BYPASS) wrapper;
+only the middle differs.
 
 - [VOLUME](#volume-12-nodes-4-always-running-sources-3-audio-rate-params): 12 nodes, the base wrapper around one gain
-- [FILTER](#filter-21-nodes-8-sources-4-audio-rate-gains--2-biquad-params): 21 nodes, one lowpass filter with audio-rate frequency and Q
-- [REVERB](#reverb-57-nodes-8-sources-12-audio-rate-gains--8-biquad-frequencies): 57 nodes, Freeverb, the most expensive per instance
+- [PAN](#pan-16-nodes-4-sources-4-audio-rate-gains): 16 nodes, two gains and a stereo merger, no MIX
+- [COMPRESSOR](#compressor-15-nodes-6-sources-2-audio-rate-gains--2-k-rate-compressor-params): 15 nodes, one compressor with k-rate params, no MIX
+- [DISTORTION](#distortion-17-nodes-4-sources-4-audio-rate-gains): 17 nodes, fixed waveshaper, only wrapper params
+- [WAH](#wah-18-nodes-6-sources-4-audio-rate-gains--1-biquad-frequency): 18 nodes, one bandpass with an audio-rate frequency
+- [PITCHSHIFT](#pitchshift-18-nodes-6-sources-4-audio-rate-gains--1-worklet-param): 18 nodes, one AudioWorklet, expensive per node
+- [FILTER](#filter-21-nodes-8-sources-4-audio-rate-gains--2-biquad-params): 21 nodes, one lowpass with audio-rate frequency and Q
 - [DELAY](#delay-22-nodes-8-sources-5-audio-rate-gains--1-delaytime): 22 nodes, a delay line with a feedback loop
+- [BANDPASS](#bandpass-24-nodes-10-sources-4-audio-rate-gains--2-biquad-params): 24 nodes, one bandpass, two params summed into Q
+- [TREMOLO](#tremolo-25-nodes-8-sources--1-lfo-6-audio-rate-gains--1-oscillator-frequency): 25 nodes, an LFO on a gain, with feedback
+- [RINGMOD](#ringmod-25-nodes-8-sources--1-lfo-6-audio-rate-gains--1-oscillator-frequency): 25 nodes, like TREMOLO at full depth
+- [FLANGER](#flanger-27-nodes-10-sources--1-lfo-5-audio-rate-gains--1-delaytime--1-oscillator-frequency): 27 nodes, an LFO on a short delay, with feedback
+- [PHASER](#phaser-34-nodes-12-sources--1-lfo-5-audio-rate-gains--4-biquad-frequencies--1-oscillator-frequency): 34 nodes, an LFO sweeping 4 allpass filters
+- [EQ3BAND](#eq3band-35-nodes-16-sources-4-audio-rate-gains--6-biquad-params): 35 nodes, 3 filters, 6 audio-rate params
+- [REVERB](#reverb-57-nodes-8-sources-12-audio-rate-gains--8-biquad-frequencies): 57 nodes, Freeverb, the most expensive per instance
 - [CHORUS](#chorus-65-nodes-26-sources--1-lfo-13-audio-rate-gains--8-delaytimes--1-oscillator-frequency): 65 nodes, 8 delay voices driven by an LFO, the most nodes
 
 #### VOLUME: 12 nodes, 4 always-running sources, 3 audio-rate params
@@ -131,10 +142,138 @@ flowchart LR
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
 
+#### PAN: 16 nodes, 4 sources, 4 audio-rate gains
+
+The base wrapper (no MIX) around a two-gain panner. LEFT_RIGHT goes through two fixed gains (x -0.5 and x 0.5)
+and is added to each side's gain, which starts at 0.5, so -1 is full left and 1 full right. A channel merger turns
+the mono input into stereo.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    pin["input"]:::wrap --> pL["panLeft gain"]:::ar --> pm["merger<br/>(L, R)"]:::dsp
+    pin --> pR["panRight gain"]:::ar --> pm
+    pm --> pbyp["bypass (wet)"]:::ar --> pout["out"]:::wrap
+    pin --> pbdry["bypassDry"]:::ar --> pout
+    pBYP(["BYPASS"]):::csn -.-> pbdry
+    pBYP -.->|"via inverter"| pbyp
+    pLR(["LEFT_RIGHT"]):::csn -.-> ppl["prePanLeft<br/>(x -0.5)"]:::wrap -.->|"gain"| pL
+    pLR -.-> ppr["prePanRight<br/>(x 0.5)"]:::wrap -.->|"gain"| pR
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### COMPRESSOR: 15 nodes, 6 sources, 2 audio-rate gains + 2 k-rate compressor params
+
+The base wrapper (no MIX) around one `DynamicsCompressorNode`. Its ratio and threshold are k-rate: a connected
+signal is read once per 128-sample block rather than every sample, so driving them costs less than driving a biquad.
+Attack, release and knee are fixed.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    cin["input"]:::wrap --> ccomp["compressor"]:::ar
+    ccomp --> cbyp["bypass (wet)"]:::ar --> cout["out"]:::wrap
+    cin --> cbdry["bypassDry"]:::ar --> cout
+    cBYP(["BYPASS"]):::csn -.-> cbdry
+    cBYP -.->|"via inverter"| cbyp
+    cTHR(["COMPRESSOR_THRESHOLD"]):::csn -.->|"threshold"| ccomp
+    cRAT(["COMPRESSOR_RATIO"]):::csn -.->|"ratio"| ccomp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### DISTORTION: 17 nodes, 4 sources, 4 audio-rate gains
+
+A fixed gain, a waveshaper with a curve computed once at construction, and a fixed make-up gain. DISTO_GAIN is
+just another name for MIX, so the only control signals are the wrapper's.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    xin["input"]:::wrap --> xpre["preGain<br/>(x3)"]:::dsp --> xws["waveshaper"]:::dsp --> xpost["postGain"]:::dsp
+    xpost --> xwet["wetLevel"]:::ar --> xbyp["bypass (wet)"]:::ar --> xout["out"]:::wrap
+    xin --> xdry["dryLevel"]:::ar --> xbyp
+    xin --> xbdry["bypassDry"]:::ar --> xout
+    xMIX(["MIX<br/>(= DISTO_GAIN)"]):::csn -.-> xwet
+    xMIX -.->|"via inverter"| xdry
+    xBYP(["BYPASS"]):::csn -.-> xbdry
+    xBYP -.->|"via inverter"| xbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### WAH: 18 nodes, 6 sources, 4 audio-rate gains + 1 biquad frequency
+
+One bandpass biquad with a fixed Q of 1.25. WAH_POSITION sweeps its frequency (350 Hz to 10 kHz) at audio rate,
+so the filter recomputes its coefficients every sample.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    win["input"]:::wrap --> wbq["bandpass biquad"]:::ar
+    wbq --> wwet["wetLevel"]:::ar --> wbyp["bypass (wet)"]:::ar --> wout["out"]:::wrap
+    win --> wdry["dryLevel"]:::ar --> wbyp
+    win --> wbdry["bypassDry"]:::ar --> wout
+    wPOS(["WAH_POSITION"]):::csn -.->|"frequency"| wbq
+    wMIX(["MIX"]):::csn -.-> wwet
+    wMIX -.->|"via inverter"| wdry
+    wBYP(["BYPASS"]):::csn -.-> wbdry
+    wBYP -.->|"via inverter"| wbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### PITCHSHIFT: 18 nodes, 6 sources, 4 audio-rate gains + 1 worklet param
+
+One `AudioWorkletNode` (mono) that runs JavaScript on the audio thread for every block, which is why one
+PITCHSHIFT costs about as much as a whole REVERB. It is the only effect whose `destroy()` does anything.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    sin["input"]:::wrap --> sws["pitchshifter<br/>AudioWorklet"]:::ar
+    sws --> swet["wetLevel"]:::ar --> sbyp["bypass (wet)"]:::ar --> sout["out"]:::wrap
+    sin --> sdry["dryLevel"]:::ar --> sbyp
+    sin --> sbdry["bypassDry"]:::ar --> sout
+    sSH(["PITCHSHIFT_SHIFT"]):::csn -.->|"shift"| sws
+    sMIX(["MIX"]):::csn -.-> swet
+    sMIX -.->|"via inverter"| sdry
+    sBYP(["BYPASS"]):::csn -.-> sbdry
+    sBYP -.->|"via inverter"| sbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
 #### FILTER: 21 nodes, 8 sources, 4 audio-rate gains + 2 biquad params
 
 One lowpass biquad. Its frequency and Q are driven at audio rate, so the filter recomputes its coefficients every
-sample even when they never change. BANDPASS and WAH look the same with a bandpass filter.
+sample even when they never change.
 
 ```mermaid
 ---
@@ -152,33 +291,6 @@ flowchart LR
     fMIX -.->|"via inverter"| fdry
     fBYP(["BYPASS"]):::csn -.-> fbdry
     fBYP -.->|"via inverter"| fbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
-```
-
-#### REVERB: 57 nodes, 8 sources, 12 audio-rate gains + 8 biquad frequencies
-
-Freeverb: 37 nodes of real DSP (section 6 has the full graph). REVERB_TIME and REVERB_DAMPFREQ each fan out to all 8
-comb filters.
-
-```mermaid
----
-config:
-  layout: dagre
----
-flowchart LR
-    rin["input"]:::wrap --> rfv["Freeverb<br/>8 combs: delay + lowpass + feedback gain each<br/>8 allpass, splitter, merger, highpass"]:::ar
-    rfv --> rwet["wetLevel"]:::ar --> rbyp["bypass (wet)"]:::ar --> rout["out"]:::wrap
-    rin --> rdry["dryLevel"]:::ar --> rbyp
-    rin --> rbdry["bypassDry"]:::ar --> rout
-    rDAMP(["REVERB_DAMPFREQ"]):::csn -.->|"x8 lowpass frequency"| rfv
-    rTIME(["REVERB_TIME"]):::csn -.->|"x8 feedback gain"| rfv
-    rMIX(["MIX"]):::csn -.-> rwet
-    rMIX -.->|"via inverter"| rdry
-    rBYP(["BYPASS"]):::csn -.-> rbdry
-    rBYP -.->|"via inverter"| rbyp
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
@@ -213,12 +325,223 @@ flowchart LR
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
 
+#### BANDPASS: 24 nodes, 10 sources, 4 audio-rate gains + 2 biquad params
+
+One bandpass biquad. BANDPASS_WIDTH and BANDPASS_RESONANCE both drive the same Q, so their signals add: at the
+defaults Q is 3 + 3 = 6.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    bin["input"]:::wrap --> bbq["bandpass biquad"]:::ar
+    bbq --> bwet["wetLevel"]:::ar --> bbyp["bypass (wet)"]:::ar --> bout["out"]:::wrap
+    bin --> bdry["dryLevel"]:::ar --> bbyp
+    bin --> bbdry["bypassDry"]:::ar --> bout
+    bFREQ(["BANDPASS_FREQ"]):::csn -.->|"frequency"| bbq
+    bWID(["BANDPASS_WIDTH"]):::csn -.->|"Q"| bbq
+    bRES(["BANDPASS_RESONANCE"]):::csn -.->|"Q (adds)"| bbq
+    bMIX(["MIX"]):::csn -.-> bwet
+    bMIX -.->|"via inverter"| bdry
+    bBYP(["BYPASS"]):::csn -.-> bbdry
+    bBYP -.->|"via inverter"| bbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### TREMOLO: 25 nodes, 8 sources + 1 LFO, 6 audio-rate gains + 1 oscillator frequency
+
+An LFO wobbles the gain of `inputGain`. A fixed 0.2 feedback loop (through a one-sample delay, which Web Audio
+requires in a cycle) feeds the output back into it.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    tin["input"]:::wrap --> tig["inputGain"]:::ar
+    tig --> twet["wetLevel"]:::ar --> tbyp["bypass (wet)"]:::ar --> tout["out"]:::wrap
+    tin --> tdry["dryLevel"]:::ar --> tbyp
+    tin --> tbdry["bypassDry"]:::ar --> tout
+    tig --> tfb["feedback<br/>(x0.2)"]:::dsp --> tsd["1-sample delay"]:::dsp --> tig
+    tlfo(["LFO oscillator<br/>(always running)"]):::csn --> tlg["LFO depth gain"]:::ar
+    tlg -.->|"gain"| tig
+    tFREQ(["TREMOLO_FREQ"]):::csn -.->|"frequency"| tlfo
+    tAMT(["TREMOLO_AMOUNT"]):::csn -.->|"gain"| tlg
+    tMIX(["MIX"]):::csn -.-> twet
+    tMIX -.->|"via inverter"| tdry
+    tBYP(["BYPASS"]):::csn -.-> tbdry
+    tBYP -.->|"via inverter"| tbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### RINGMOD: 25 nodes, 8 sources + 1 LFO, 6 audio-rate gains + 1 oscillator frequency
+
+The same shape as TREMOLO, but the LFO depth is fixed at 1 (full ring modulation) and the feedback amount is the
+parameter.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    gin["input"]:::wrap --> gig["inputGain"]:::ar
+    gig --> gwet["wetLevel"]:::ar --> gbyp["bypass (wet)"]:::ar --> gout["out"]:::wrap
+    gin --> gdry["dryLevel"]:::ar --> gbyp
+    gin --> gbdry["bypassDry"]:::ar --> gout
+    gig --> gfb["feedback gain"]:::ar --> gsd["1-sample delay"]:::dsp --> gig
+    glfo(["LFO oscillator<br/>(always running)"]):::csn --> grg["ringGain<br/>(x1)"]:::dsp
+    grg -.->|"gain"| gig
+    gMOD(["RINGMOD_MODFREQ"]):::csn -.->|"frequency"| glfo
+    gFB(["RINGMOD_FEEDBACK"]):::csn -.->|"gain"| gfb
+    gMIX(["MIX"]):::csn -.-> gwet
+    gMIX -.->|"via inverter"| gdry
+    gBYP(["BYPASS"]):::csn -.-> gbdry
+    gBYP -.->|"via inverter"| gbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### FLANGER: 27 nodes, 10 sources + 1 LFO, 5 audio-rate gains + 1 delayTime + 1 oscillator frequency
+
+One short delay with feedback. Its delay time is FLANGER_LENGTH plus an LFO wobble of fixed depth (3 ms), so like
+CHORUS it genuinely needs audio-rate control.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    lin["input"]:::wrap --> ldl["delay"]:::ar
+    ldl --> lwet["wetLevel"]:::ar --> lbyp["bypass (wet)"]:::ar --> lout["out"]:::wrap
+    lin --> ldry["dryLevel"]:::ar --> lbyp
+    lin --> lbdry["bypassDry"]:::ar --> lout
+    ldl --> lfb["feedback gain"]:::ar --> ldl
+    llfo(["LFO oscillator<br/>(always running)"]):::csn --> llg["LFO depth<br/>(x0.003)"]:::dsp
+    llg -.->|"delayTime"| ldl
+    lLEN(["FLANGER_LENGTH"]):::csn -.->|"delayTime"| ldl
+    lFB(["FLANGER_FEEDBACK"]):::csn -.->|"gain"| lfb
+    lRATE(["FLANGER_RATE"]):::csn -.->|"frequency"| llfo
+    lMIX(["MIX"]):::csn -.-> lwet
+    lMIX -.->|"via inverter"| ldry
+    lBYP(["BYPASS"]):::csn -.-> lbdry
+    lBYP -.->|"via inverter"| lbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### PHASER: 34 nodes, 12 sources + 1 LFO, 5 audio-rate gains + 4 biquad frequencies + 1 oscillator frequency
+
+Four allpass biquads in series with a feedback loop. An LFO of fixed depth (300 Hz) sweeps all four frequencies,
+so all four recompute their coefficients every sample; that is why PHASER is the third most expensive effect.
+RANGEMIN sets the base frequency of the first two filters and RANGEMAX of the last two.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    hin["input"]:::wrap --> ha12["allpass 1-2"]:::ar --> ha34["allpass 3-4"]:::ar
+    ha34 --> hwet["wetLevel"]:::ar --> hbyp["bypass (wet)"]:::ar --> hout["out"]:::wrap
+    hin --> hdry["dryLevel"]:::ar --> hbyp
+    hin --> hbdry["bypassDry"]:::ar --> hout
+    ha34 --> hfb["feedback gain"]:::ar --> hsd["1-sample delay"]:::dsp --> ha12
+    hlfo(["LFO oscillator<br/>(always running)"]):::csn --> hlg["LFO depth<br/>(x300)"]:::dsp
+    hlg -.->|"x2 frequency"| ha12
+    hlg -.->|"x2 frequency"| ha34
+    hMIN(["PHASER_RANGEMIN"]):::csn -.->|"x2 frequency"| ha12
+    hMAX(["PHASER_RANGEMAX"]):::csn -.->|"x2 frequency"| ha34
+    hFB(["PHASER_FEEDBACK"]):::csn -.->|"gain"| hfb
+    hRATE(["PHASER_RATE"]):::csn -.->|"frequency"| hlfo
+    hMIX(["MIX"]):::csn -.-> hwet
+    hMIX -.->|"via inverter"| hdry
+    hBYP(["BYPASS"]):::csn -.-> hbdry
+    hBYP -.->|"via inverter"| hbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### EQ3BAND: 35 nodes, 16 sources, 4 audio-rate gains + 6 biquad params
+
+Three biquads in series (low shelf, mid peak, high shelf), each with its frequency and gain driven at audio rate:
+six parameters, so 12 of the 16 sources. All three filters recompute their coefficients every sample.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    ein["input"]:::wrap --> elo["lowshelf"]:::ar --> emid["peaking"]:::ar --> ehi["highshelf"]:::ar
+    ehi --> ewet["wetLevel"]:::ar --> ebyp["bypass (wet)"]:::ar --> eout["out"]:::wrap
+    ein --> edry["dryLevel"]:::ar --> ebyp
+    ein --> ebdry["bypassDry"]:::ar --> eout
+    eLF(["EQ3BAND_LOWFREQ"]):::csn -.->|"frequency"| elo
+    eLG(["EQ3BAND_LOWGAIN"]):::csn -.->|"gain"| elo
+    eMF(["EQ3BAND_MIDFREQ"]):::csn -.->|"frequency"| emid
+    eMG(["EQ3BAND_MIDGAIN"]):::csn -.->|"gain"| emid
+    eHF(["EQ3BAND_HIGHFREQ"]):::csn -.->|"frequency"| ehi
+    eHG(["EQ3BAND_HIGHGAIN"]):::csn -.->|"gain"| ehi
+    eMIX(["MIX"]):::csn -.-> ewet
+    eMIX -.->|"via inverter"| edry
+    eBYP(["BYPASS"]):::csn -.-> ebdry
+    eBYP -.->|"via inverter"| ebyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+#### REVERB: 57 nodes, 8 sources, 12 audio-rate gains + 8 biquad frequencies
+
+Freeverb: 37 nodes of real DSP (section 6 has the full graph). REVERB_TIME and REVERB_DAMPFREQ each fan out to all 8
+comb filters.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    rin["input"]:::wrap --> rfv["Freeverb<br/>8 combs: delay + lowpass + feedback gain each<br/>8 allpass, splitter, merger, highpass"]:::ar
+    rfv --> rwet["wetLevel"]:::ar --> rbyp["bypass (wet)"]:::ar --> rout["out"]:::wrap
+    rin --> rdry["dryLevel"]:::ar --> rbyp
+    rin --> rbdry["bypassDry"]:::ar --> rout
+    rDAMP(["REVERB_DAMPFREQ"]):::csn -.->|"x8 lowpass frequency"| rfv
+    rTIME(["REVERB_TIME"]):::csn -.->|"x8 feedback gain"| rfv
+    rMIX(["MIX"]):::csn -.-> rwet
+    rMIX -.->|"via inverter"| rdry
+    rBYP(["BYPASS"]):::csn -.-> rbdry
+    rBYP -.->|"via inverter"| rbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
 #### CHORUS: 65 nodes, 26 sources + 1 LFO, 13 audio-rate gains + 8 delayTimes + 1 oscillator frequency
 
 8 delay voices, always all built, each with its own voice gain parameter (2 sources each), so 16 of the 26 sources
 are voice gains. CHORUS_NUMVOICES only sets voice gains; voices left at 0 still run. Each voice's delay time is
-CHORUS_LENGTH plus an LFO wobble, which is the one place audio-rate control is actually needed. FLANGER and PHASER
-use the same LFO pattern.
+CHORUS_LENGTH plus an LFO wobble, one of the few places audio-rate control is actually needed (FLANGER,
+PHASER, TREMOLO and RINGMOD are the others).
 
 ```mermaid
 ---
