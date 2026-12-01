@@ -40,19 +40,30 @@ a fresh effect chain with `buildEffectGraph`. Effects are chained in the order t
 
 Each track's effect chain ends in the shared mix gain. The mix runs through track 0's (the mix track's) effects
 and then the shared output gain, which the player creates once and keeps for the whole page session.
+Node counts are per copy of the graph (from the table in section 4).
 
 ```mermaid
 flowchart LR
-    t1["Track 1<br/>clips + effect chain"]:::dsp --> mix["mix gain"]:::wrap
-    t2["Track 2<br/>clips + effect chain"]:::dsp --> mix
-    tn["Track n<br/>clips + effect chain"]:::dsp --> mix
-    mix --> m0["track 0 (mix track) effects"]:::dsp --> out["shared output gain<br/>(lives for the whole page)"]:::wrap --> dest(("speakers"))
+    t1["Track 1<br/>1 track gain<br/>+ 1 source per clip repeat<br/>+ 12-65 nodes per effect"]:::dsp --> mix["mix gain<br/>1 node"]:::wrap
+    t2["Track 2<br/>same as Track 1"]:::dsp --> mix
+    tn["Track n<br/>same as Track 1"]:::dsp --> mix
+    mix --> m0["track 0 (mix track) effects<br/>0, or 12-65 nodes per effect"]:::dsp --> out["shared output gain<br/>1 node, lives for the whole page"]:::wrap --> dest(("speakers"))
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
 ```
 
-Everything left of the shared output gain is rebuilt on every play and loop pass. Because the old copies stay
-connected to that shared output, they remain part of the live graph (the leak, below).
+**Per graph:** `2 + Σ tracks (1 + clip repeats + effect nodes)`. A track with no effects is just its gain plus
+its clip sources; each effect adds 12 (VOLUME) to 65 (CHORUS) nodes; most effects are 15-25, REVERB 57.
+
+| Script | Tracks | Per track | One graph | Live while looping (today) |
+|---|---|---|---|---|
+| `leak_demo.py` (VOLUME + REVERB, 1 clip) | 15 | 1 + 1 + 12 + 57 = 71 | ~1,070 | 2 copies + 1 leaked per pass |
+| `stress.py` 20 x REVERB | 20 | 1 + ~5-17 clips + 57 | ~1,300-1,500 | 2 copies + 2 leaked per re-run |
+| 8 tracks, no effects, 16 clip repeats each | 8 | 1 + 16 | ~140 | 2 copies (old copies are idle: nothing keeps running without effects) |
+
+Clip sources are created only for clips in the play range, and they stop and get released normally. The
+effect nodes are what accumulate: in loop mode the whole left side exists twice (current pass + next pass), and
+until the leak is fixed every replaced copy stays connected to the shared output gain.
 
 ### 1b. Track level
 
