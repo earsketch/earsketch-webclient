@@ -44,6 +44,10 @@ and then the shared output gain, which the player creates once and keeps for the
 Node counts are per copy of the graph (from the table in section 4).
 
 ```mermaid
+---
+config:
+  layout: dagre
+---
 flowchart LR
     subgraph rebuilt["Rebuilt on every Play, re-run, seek, and loop pass"]
         direction LR
