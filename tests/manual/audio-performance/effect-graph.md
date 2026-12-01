@@ -1,0 +1,329 @@
+# The Effect Graph: Nodes, Audio-Rate Parameters, and Refactor Stages
+
+How `setEffect` turns into Web Audio nodes today, which of those nodes run at audio rate, and how the graph
+could be simplified step by step. Code references are to `src/audio/effectlibrary.ts`, `src/audio/effects.ts`,
+and `src/audio/common.ts`. Measurements are from `process.md` (experiments 2, 6 and 7).
+
+Contents:
+
+1. [Where effects sit in playback](#1-where-effects-sit-in-playback)
+2. [The building blocks](#2-the-building-blocks)
+3. [What "audio rate" means here](#3-what-audio-rate-means-here)
+4. [Every effect, counted](#4-every-effect-counted)
+5. [REVERB in full](#5-reverb-in-full)
+6. [Refactor stages](#6-refactor-stages)
+
+Diagram legend, used throughout:
+
+```mermaid
+flowchart LR
+    dsp["DSP node: does the actual audio work"]:::dsp
+    wrap["Wrapper gain: bypass / wet-dry plumbing"]:::wrap
+    csn(["ConstantSourceNode: control signal, always running"]):::csn
+    ar["Node whose parameter is driven at audio rate"]:::ar
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+---
+
+## 1. Where effects sit in playback
+
+Every `player.play()` (each Play, re-run, seek, **and loop pass**) calls `playTrack` for every track, which builds
+a fresh effect chain with `buildEffectGraph`. Effects are chained in the order they were first set on the track.
+
+```mermaid
+flowchart LR
+    subgraph track["Track n (built again on every play / loop pass)"]
+        c1["clip source"]:::dsp --> tg["track gain"]:::wrap
+        c2["clip source"]:::dsp --> tg
+        tg --> e1["effect 1 (e.g. VOLUME)"]:::dsp --> e2["effect 2 (e.g. REVERB)"]:::dsp
+    end
+    e2 --> mix["mix gain"]:::wrap --> m0["track 0 (mix track) effects"]:::dsp --> out["shared output gain"]:::wrap --> dest(("speakers"))
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+```
+
+When a graph is replaced, `clearAudioGraph` stops the clip sources and sets gains to 0, but `Effect.destroy()`
+does nothing (except for pitchshift). The old chain stays connected to the shared output and its control sources
+keep running. That is the leak (experiments 1 and 6).
+
+---
+
+## 2. The building blocks
+
+Every effect is built from three pieces. One user-visible effect is several of these stacked.
+
+### 2a. A parameter (`makeParam`): 3 nodes, 2 of them always-running sources
+
+Each effect parameter, automated or not, gets this. The parameter's own value is set to 0, and its real value
+arrives as an audio signal: a constant source holding the default, plus a second constant source carrying
+automation, which passes through a gate so it can be bypassed.
+
+```mermaid
+flowchart LR
+    bypassSrc(["bypass source<br/>offset = default value"]):::csn --> p
+    autoSrc(["automation source<br/>offset = value - default"]):::csn --> gate["gate gain<br/>1 = on, 0 = bypassed"]:::wrap --> p
+    p["target AudioParam<br/>(.value = 0, driven at audio rate)"]:::ar
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+One parameter can fan out to several targets. For example, REVERB_DAMPFREQ drives all 8 comb filters.
+
+### 2b. The `Effect` base wrapper: 5 gains + the BYPASS parameter = 8 nodes
+
+Crossfades between the dry input and the processed signal. An inverter makes `wet = 1 - dry`.
+
+```mermaid
+flowchart LR
+    inp["input"]:::wrap --> internals["effect internals"]:::dsp --> wet["bypass (wet) gain"]:::ar --> out["out"]:::wrap
+    inp --> dry["bypassDry gain"]:::ar --> out
+    BYP["BYPASS param<br/>(3 nodes, 2 sources)"]:::csn --> dry
+    BYP --> inv["inverter (gain -1)"]:::wrap --> wet
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### 2c. `MixableEffect`: adds a wet/dry MIX, another 3 gains + the MIX parameter = 6 nodes
+
+Used by every effect with a MIX parameter (all but VOLUME, PAN, COMPRESSOR, TEMPO).
+
+```mermaid
+flowchart LR
+    inp["input"]:::wrap --> internals["effect DSP"]:::dsp --> wetL["wetLevel gain"]:::ar --> o["to the base wrapper's wet path"]:::wrap
+    inp --> dryL["dryLevel gain"]:::ar --> o
+    MIX["MIX param<br/>(3 nodes, 2 sources)"]:::csn --> wetL
+    MIX --> inv["inverter (gain -1)"]:::wrap --> dryL
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+So **every effect with MIX starts at 14 nodes and 4 always-running sources** before doing any audio work
+(8 for the base wrapper + 6 for MIX).
+
+---
+
+## 3. What "audio rate" means here
+
+An `AudioParam` with something connected to it is computed for **every sample** (128 per render quantum),
+instead of once per quantum or once when set. `makeParam` connects every parameter, so every parameter of every
+effect is computed per sample, even one the script never changes. What that costs depends on the target:
+
+| Target parameter | Per-sample cost | Where |
+|---|---|---|
+| `GainNode.gain` | a multiply per sample: cheap, but it adds up across many wrapper gains | wrappers, VOLUME, feedback loops |
+| `DelayNode.delayTime` | interpolated read position per sample | DELAY, CHORUS, FLANGER |
+| `BiquadFilterNode.frequency` / `Q` / `gain` | **filter coefficients recomputed per sample** (expensive) | FILTER, BANDPASS, EQ3BAND, WAH, PHASER, REVERB combs |
+| `OscillatorNode.frequency` | per-sample frequency | LFOs (CHORUS, FLANGER, PHASER, TREMOLO, RINGMOD) |
+| `DynamicsCompressorNode` params | k-rate by spec: once per quantum | COMPRESSOR |
+| pitchshift worklet `shift` | per sample (defined by the worklet) | PITCHSHIFT |
+
+LFO-driven parameters (chorus delay times, phaser filter frequencies, tremolo/ringmod gains) really do need
+audio rate. The constant-source parameters in almost all scripts don't.
+
+---
+
+## 4. Every effect, counted
+
+Counted from `effectlibrary.ts`. "Driven params" = AudioParams receiving an audio-rate signal.
+Always-running sources = `ConstantSourceNode`s (+ LFO `OscillatorNode`s).
+
+| Effect | Nodes | Always-running sources | Driven params | Real DSP nodes | Cost per instance* |
+|---|---|---|---|---|---|
+| VOLUME | 12 | 4 | 3 (gains) | 1 | 0.06% |
+| PAN | 16 | 4 | 4 (gains) | 5 | 0.11% |
+| COMPRESSOR | 15 | 6 | 2 gains + 2 k-rate | 1 | 0.18% |
+| DISTORTION | 17 | 4 | 4 (gains) | 3 | 0.13% |
+| WAH | 18 | 6 | 4 gains + 1 biquad | 1 | 0.12% |
+| PITCHSHIFT | 18 | 6 | 4 gains + 1 worklet | 1 | 1.25% |
+| FILTER | 21 | 8 | 4 gains + 2 biquad | 1 | 0.14% |
+| DELAY | 22 | 8 | 5 gains + 1 delayTime | 2 | 0.19% |
+| BANDPASS | 24 | 10 | 4 gains + 2 biquad (Q driven twice) | 1 | 0.14% |
+| TREMOLO | 25 | 8 + 1 LFO | 6 gains + 1 osc | 5 | 0.24% |
+| RINGMOD | 25 | 8 + 1 LFO | 6 gains + 1 osc | 5 | 0.24% |
+| FLANGER | 27 | 10 + 1 LFO | 5 gains + 1 delayTime + 1 osc | 4 | 0.30% |
+| PHASER | 34 | 12 + 1 LFO | 5 gains + 4 biquad + 1 osc | 8 | 0.98% |
+| EQ3BAND | 35 | 16 | 4 gains + 6 biquad (3 frequencies, 3 shelf/peak gains) | 3 | 0.23% |
+| REVERB | 57 | 8 | 12 gains + 8 biquad | 37 | 1.30% |
+| CHORUS | 65 | 26 + 1 LFO | 13 gains + 8 delayTime + 1 osc | 18 | 0.59% |
+
+\* Share of the real-time audio budget per instance, Apple Silicon Mac (experiment 2b).
+
+Patterns:
+- **Plumbing outnumbers DSP in almost every effect.** VOLUME is 1 gain of real work inside 11 nodes of plumbing;
+  experiment 7 measured its cost as ~100% overhead.
+- **CHORUS always builds all 8 voices** (and 8 voice-gain parameters = 16 more sources), even at `CHORUS_NUMVOICES = 1`.
+- **REVERB is mostly real DSP** (37 of 57 nodes), so constant parameters saved only ~28% of its cost (experiment 7).
+
+---
+
+## 5. REVERB in full
+
+57 nodes. The 8 comb filters each loop a delay through a lowpass and a feedback gain. REVERB_TIME drives all 8
+feedback gains and REVERB_DAMPFREQ drives all 8 lowpass frequencies, so **16 parameters are driven at audio rate
+inside the reverb**, 8 of them filter frequencies that recompute coefficients every sample.
+
+```mermaid
+flowchart LR
+    inp["input"]:::wrap --> fvIn["freeverb in<br/>(2 ch)"]:::dsp
+    inp --> dryL["dryLevel"]:::ar
+    inp --> bypDry["bypassDry"]:::ar
+
+    fvIn --> split["splitter"]:::dsp
+    fvIn --> fvOut["freeverb out"]:::dsp
+    subgraph combs["8 comb filters (4 per channel): 24 nodes"]
+        d["delay<br/>(fixed time)"]:::dsp --> lp["lowpass"]:::ar --> fb["feedback gain"]:::ar --> d
+    end
+    split --> d
+    d --> apL["4 allpass L"]:::dsp
+    d --> apR["4 allpass R"]:::dsp
+    apL --> merge["merger"]:::dsp
+    apR --> merge
+    merge --> hp["highpass"]:::dsp --> fvOut
+
+    fvOut --> wetL["wetLevel"]:::ar --> byp["bypass (wet)"]:::ar
+    dryL --> byp
+    byp --> out["out"]:::wrap
+    bypDry --> out
+
+    DAMP(["REVERB_DAMPFREQ<br/>2 sources + gate"]):::csn -.->|x8| lp
+    TIME(["REVERB_TIME<br/>2 sources + gate"]):::csn -.->|x8| fb
+    MIX(["MIX<br/>2 sources + gate + inverter"]):::csn -.-> wetL
+    MIX -.-> dryL
+    BYP(["BYPASS<br/>2 sources + gate + inverter"]):::csn -.-> bypDry
+    BYP -.-> byp
+
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+| | Count |
+|---|---|
+| Freeverb DSP (8 combs x 3, 8 allpass, splitter, merger, highpass, in/out gains) | 37 |
+| Wrapper gains (base 5 + mixable 3) | 8 |
+| Parameter nodes (4 params x (2 sources + gate)) | 12 |
+| **Total** | **57** |
+| Always-running sources | 8 |
+| AudioParams driven at audio rate | 20 (8 lowpass frequencies, 8 feedback gains, 4 wrapper gains) |
+
+---
+
+## 6. Refactor stages
+
+Shown for one `leak_demo.py` track (VOLUME then REVERB), today ~70 nodes. Each stage keeps the sound identical
+unless noted, and is checked with an offline render comparison.
+
+### Stage 0: today
+
+```mermaid
+flowchart LR
+    tg["track gain"]:::wrap --> V["VOLUME<br/>12 nodes, 4 sources<br/>3 driven params"]:::ar --> R["REVERB<br/>57 nodes, 8 sources<br/>20 driven params"]:::ar --> mix["mix"]:::wrap
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+**~70 nodes, 12 always-running sources, 23 audio-rate parameters per track.** Rebuilt on every play and loop
+pass; the old copy leaks.
+
+### Stage 1: teardown and chain reuse (no change to the graph's shape)
+
+Not a simplification, but it changes how many copies exist. `destroy()` stops every source and disconnects every
+node, and chains are reused across loop passes (see "Design: effect chain reuse" in `plan.md`).
+
+```mermaid
+flowchart LR
+    subgraph before["Before: a new copy per pass"]
+        p1["pass 1 chain"]:::ar
+        p2["pass 2 chain"]:::ar
+        p3["pass 3 chain"]:::ar
+        pn["...one leaked copy per pass"]:::ar
+    end
+    subgraph after["After: one persistent chain"]
+        c["track chain<br/>automation re-timed per pass"]:::dsp
+    end
+    before -- "destroy() + reuse" --> after
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+**Still ~70 nodes per track, but 1 copy instead of 2 (loop) + 1 leaked per pass.** This fixes the silence.
+
+### Stage 2: plain values instead of control signals
+
+Unautomated parameters are set as `.value` (fan-out writes each target). Automated parameters schedule
+`setValueAtTime` / `linearRampToValueAtTime` directly on the real AudioParam(s). Bypass gates are replaced by
+re-applying or cancelling those schedules.
+
+```mermaid
+flowchart LR
+    inp["input"]:::wrap --> fvIn["freeverb in"]:::dsp --> combs["8 combs<br/>lowpass freq = 8000, feedback = 0.7<br/>(plain values)"]:::dsp --> ap["8 allpass, merger, highpass"]:::dsp --> fvOut["freeverb out"]:::dsp --> wetL["wetLevel = 0.5"]:::wrap --> byp["bypass (wet) = 1"]:::wrap --> out["out"]:::wrap
+    inp --> dryL["dryLevel = 0.5"]:::wrap --> byp
+    inp --> bypDry["bypassDry = 0"]:::wrap --> out
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+```
+
+| Per track | Stage 0 | Stage 2 |
+|---|---|---|
+| Nodes | ~70 | ~52 (-26%) |
+| Always-running sources | 12 | **0** |
+| Audio-rate parameters (unautomated script) | 23 | **0** |
+| Cost (experiment 7) | VOLUME 0.06% + REVERB 1.23% | VOLUME ~0% + REVERB ~0.88% |
+
+Automated parameters still change smoothly: a parameter with automation events is computed per sample only
+while a ramp is active.
+
+### Stage 3: slim wrappers
+
+Bypass by reconnecting (input straight to out, or through the effect) instead of a gain crossfade with an inverter.
+Wet/dry as two gains set from JavaScript (`dry = 1 - mix`), with no inverter node. VOLUME becomes a single gain.
+
+```mermaid
+flowchart LR
+    tg["track gain"]:::wrap --> vol["volume gain"]:::dsp --> inp["reverb in"]:::wrap
+    inp --> fv["Freeverb<br/>37 nodes"]:::dsp --> wet["wet"]:::wrap --> out["out"]:::wrap
+    inp --> dry["dry"]:::wrap --> out
+    out --> mix["mix"]:::wrap
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+```
+
+**~43 nodes per track (from ~70, -39%), 0 always-running sources.** Same sound. Live bypass toggling in the DAW
+needs a short crossfade or a rebuild at the switch time instead of an instant gain flip.
+
+### Stage 4 (optional, changes the sound): cheaper reverb DSP
+
+The remaining cost is the Freeverb algorithm itself (8 feedback combs + 8 allpass filters, ~0.88% per instance).
+Options, each needing a listening check and team sign-off:
+
+```mermaid
+flowchart LR
+    inp["reverb in"]:::wrap --> opt1["ConvolverNode<br/>(impulse response)"]:::dsp --> wet["wet"]:::wrap --> out["out"]:::wrap
+    inp --> opt2["or: one AudioWorkletNode<br/>(whole Freeverb in one node)"]:::dsp --> wet
+    inp --> dry["dry"]:::wrap --> out
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+```
+
+**~5 nodes per reverb, ~7 per demo track.** Whether either is actually cheaper isn't measured. Convolution cost grows with impulse
+response length, and a worklet runs DSP in JavaScript. Benchmark both against stage 3 before choosing.
+
+### Summary
+
+| Stage | Nodes per demo track | Always-running sources | Audio-rate params | Copies in loop mode | Sound |
+|---|---|---|---|---|---|
+| 0. today | ~70 | 12 | 23 | 2 + 1 leaked per pass | reference |
+| 1. teardown + reuse | ~70 | 12 | 23 | **1** | same (tails carry across passes) |
+| 2. plain values | ~52 | **0** | **0** (unautomated) | 1 | same |
+| 3. slim wrappers | ~43 | 0 | 0 | 1 | same |
+| 4. new reverb DSP | ~7 | 0 | 0 | 1 | changes |
