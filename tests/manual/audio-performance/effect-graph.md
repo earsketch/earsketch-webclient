@@ -7,7 +7,7 @@ and `src/audio/common.ts`. Measurements are from `process.md` (experiments 2, 6 
 Contents:
 
 1. [Where effects sit in playback](#1-where-effects-sit-in-playback)
-2. [Inside each effect](#2-inside-each-effect)
+2. [Inside a few example effects](#2-inside-a-few-example-effects)
 3. [The building blocks](#3-the-building-blocks)
 4. [What "audio rate" means here](#4-what-audio-rate-means-here)
 5. [Every effect, counted](#5-every-effect-counted)
@@ -94,14 +94,21 @@ until the leak is fixed every replaced copy stays connected to the master volume
 
 ---
 
-## 2. Inside each effect
+## 2. Inside a few example effects
 
-Representative effects, opened up. Each red Effect box in section 1 is one of these, chained in the order the
-effects were first set on the track. Solid edges carry audio. Dotted edges are control signals: each orange box is one
-parameter (2 always-running `ConstantSourceNode`s + a gate, see 3a), and it drives its target parameters **at audio
-rate**, every sample. Red nodes have at least one such parameter. "via inverter" means the signal passes through a
-gain of -1 first, so each wet/dry pair always sums to 1. Every effect except VOLUME (and PAN, COMPRESSOR) shares the same
-wet/dry (MIX) and bypass (BYPASS) wrapper; only the middle differs.
+Five representative effects, opened up (section 5 counts all 16). Each red Effect box in section 1 is an effect
+like these, and a track chains its effects in the order they were first set on it. Solid edges carry audio. Dotted
+edges are control signals: each orange box is one parameter (2 always-running `ConstantSourceNode`s + a gate, see
+3a), and it drives its target parameters **at audio rate**, every sample. Red nodes have at least one such
+parameter. "via inverter" means the signal passes through a gain of -1 first, so each wet/dry pair always sums to
+1. Every effect except VOLUME (and PAN, COMPRESSOR) shares the same wet/dry (MIX) and bypass (BYPASS) wrapper; only
+the middle differs.
+
+- [VOLUME](#volume-12-nodes-4-always-running-sources-3-audio-rate-params): 12 nodes, the base wrapper around one gain
+- [FILTER](#filter-21-nodes-8-sources-4-audio-rate-gains--2-biquad-params): 21 nodes, one lowpass filter with audio-rate frequency and Q
+- [REVERB](#reverb-57-nodes-8-sources-12-audio-rate-gains--8-biquad-frequencies): 57 nodes, Freeverb, the most expensive per instance
+- [DELAY](#delay-22-nodes-8-sources-5-audio-rate-gains--1-delaytime): 22 nodes, a delay line with a feedback loop
+- [CHORUS](#chorus-65-nodes-26-sources--1-lfo-13-audio-rate-gains--8-delaytimes--1-oscillator-frequency): 65 nodes, 8 delay voices driven by an LFO, the most nodes
 
 #### VOLUME: 12 nodes, 4 always-running sources, 3 audio-rate params
 
