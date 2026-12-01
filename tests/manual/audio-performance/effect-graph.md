@@ -6,7 +6,7 @@ and `src/audio/common.ts`. Measurements are from `process.md` (experiments 2, 6 
 
 Contents:
 
-1. [Where effects sit in playback](#1-where-effects-sit-in-playback): [project level](#1a-project-level), [track level](#1b-track-level)
+1. [Effects in the playback graph](#1-effects-in-the-playback-graph): [project level](#1a-project-level), [inside each effect](#1b-inside-each-effect)
 2. [The building blocks](#2-the-building-blocks)
 3. [What "audio rate" means here](#3-what-audio-rate-means-here)
 4. [Every effect, counted](#4-every-effect-counted)
@@ -31,7 +31,7 @@ flowchart LR
 
 ---
 
-## 1. Where effects sit in playback
+## 1. Effects in the playback graph
 
 Every `player.play()` (each Play, re-run, seek, **and loop pass**) calls `playTrack` for every track, which builds
 a fresh effect chain with `buildEffectGraph`. Effects are chained in the order they were first set on the track.
@@ -93,35 +93,16 @@ Clip sources are created only for clips in the play range, and they stop and get
 effect nodes are what accumulate: in loop mode everything in the dashed box exists twice (current pass + next pass), and
 until the leak is fixed every replaced copy stays connected to the master volume.
 
-### 1b. Track level
+### 1b. Inside each effect
 
-A track's clip sources (one per clip repetition) all feed the track gain, then the effects in the order they were
-first set on the track, then the Mix Gain.
-
-```mermaid
----
-config:
-  layout: dagre
----
-flowchart LR
-    c1["Clip Source<br/>(Repeat 1)"]:::dsp --> tg["Track Gain"]:::dsp
-    c2["Clip Source<br/>(Repeat 2)"]:::dsp --> tg
-    tg --> e1["Effect 1<br/>(e.g. VOLUME)"]:::ar --> e2["Effect 2<br/>(e.g. REVERB)"]:::ar --> en["...More Effects"]:::ar --> mix["To Mix Gain (1a)"]:::wrap
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
-```
-
-#### Inside each effect
-
-Representative effects, opened up. Solid edges carry audio. Dotted edges are control signals: each orange box is one
+Representative effects, opened up. Each red Effect box in 1a is one of these, chained in the order the
+effects were first set on the track. Solid edges carry audio. Dotted edges are control signals: each orange box is one
 parameter (2 always-running `ConstantSourceNode`s + a gate, see 2a), and it drives its target parameters **at audio
 rate**, every sample. Red nodes have at least one such parameter. "via inverter" means the signal passes through a
 gain of -1 first, so each wet/dry pair always sums to 1. Every effect except VOLUME (and PAN, COMPRESSOR) shares the same
 wet/dry (MIX) and bypass (BYPASS) wrapper; only the middle differs.
 
-##### VOLUME: 12 nodes, 4 always-running sources, 3 audio-rate params
+#### VOLUME: 12 nodes, 4 always-running sources, 3 audio-rate params
 
 The base wrapper (BYPASS) around a single gain. No MIX.
 
@@ -142,7 +123,7 @@ flowchart LR
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
 
-##### FILTER: 21 nodes, 8 sources, 4 audio-rate gains + 2 biquad params
+#### FILTER: 21 nodes, 8 sources, 4 audio-rate gains + 2 biquad params
 
 One lowpass biquad. Its frequency and Q are driven at audio rate, so the filter recomputes its coefficients every
 sample even when they never change. BANDPASS and WAH look the same with a bandpass filter.
@@ -169,7 +150,7 @@ flowchart LR
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
 
-##### REVERB: 57 nodes, 8 sources, 12 audio-rate gains + 8 biquad frequencies
+#### REVERB: 57 nodes, 8 sources, 12 audio-rate gains + 8 biquad frequencies
 
 Freeverb: 37 nodes of real DSP (section 5 has the full graph). REVERB_TIME and REVERB_DAMPFREQ each fan out to all 8
 comb filters.
@@ -196,7 +177,7 @@ flowchart LR
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
 
-##### DELAY: 22 nodes, 8 sources, 5 audio-rate gains + 1 delayTime
+#### DELAY: 22 nodes, 8 sources, 5 audio-rate gains + 1 delayTime
 
 A delay line with a feedback loop. Driving `delayTime` at audio rate makes the delay interpolate its read position
 every sample. (The delay is created with the default 1 s maximum, though DELAY_TIME accepts up to 4 s.)
@@ -224,7 +205,7 @@ flowchart LR
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
 
-##### CHORUS: 65 nodes, 26 sources + 1 LFO, 13 audio-rate gains + 8 delayTimes + 1 oscillator frequency
+#### CHORUS: 65 nodes, 26 sources + 1 LFO, 13 audio-rate gains + 8 delayTimes + 1 oscillator frequency
 
 8 delay voices, always all built, each with its own voice gain parameter (2 sources each), so 16 of the 26 sources
 are voice gains. CHORUS_NUMVOICES only sets voice gains; voices left at 0 still run. Each voice's delay time is
@@ -257,6 +238,8 @@ flowchart LR
     classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
+
+For one `leak_demo.py` track (VOLUME + REVERB):
 
 | Per track | VOLUME | REVERB | Total |
 |---|---|---|---|
