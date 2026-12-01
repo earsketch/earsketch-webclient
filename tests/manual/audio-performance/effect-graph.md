@@ -71,7 +71,7 @@ its clip sources; each effect adds 12 (VOLUME) to 65 (CHORUS) nodes; most effect
 | 8 tracks, no effects, 16 clip repeats each | 8 | 1 + 16 | ~140 | 2 copies (old copies are idle: nothing keeps running without effects) |
 
 Clip sources are created only for clips in the play range, and they stop and get released normally. The
-effect nodes are what accumulate: in loop mode the whole left side exists twice (current pass + next pass), and
+effect nodes are what accumulate: in loop mode everything in the dashed box exists twice (current pass + next pass), and
 until the leak is fixed every replaced copy stays connected to the shared output gain.
 
 ### 1b. Track level
