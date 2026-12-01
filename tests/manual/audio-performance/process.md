@@ -369,3 +369,39 @@ the tails further, so it stays overloaded as long as the user keeps playing. Ear
 
 Benchmark: with `TRACKS = 15`, seconds from Play until Silent (6 s today). Fixed = never Silent, graphs stay at 2,
 and Pause goes quiet immediately. Updated the Debug panel's "Effect graphs running" help text accordingly.
+
+## 2026-12-01: Experiment 7, what constant parameters would save
+
+Question: how much do the control-signal nodes (2 `ConstantSourceNode`s + 1 gate per parameter, from `makeParam`)
+and the bypass/wet-dry wrappers cost, compared with setting parameters as plain values?
+
+Node breakdown per `leak_demo.py` track (counted from `effectlibrary.ts`/`common.ts`):
+
+| | real DSP | wrapper gains | control nodes (CSN + gates) |
+|---|---|---|---|
+| VOLUME | 1 | 5 | 6 (2 params) |
+| REVERB | 37 (8 combs x delay/lowpass/feedback, 8 allpass, routing) | 8 | 12 (4 params) |
+| track gain | 1 | | |
+| total ~70 | 39 | 13 | 18 (12 of them always-running sources) |
+
+Swapping control nodes for plain values removes ~26% of nodes and all 12 always-running sources per track;
+also slimming the wrappers gets to ~40 nodes (~40% fewer).
+
+CPU: offline render in the page (no app changes), 15 instances, 10 s of stereo noise each, 3 rounds. The app's
+`ReverbEffect`/`VolumeEffect` (imported from `src/audio/effectlibrary.ts`) vs hand-built equivalents with plain
+parameter values (Freeverb copied from the app with the same defaults, plain 0.5/0.5 wet/dry):
+
+| variant | render ms (3 rounds) | minus baseline |
+|---|---|---|
+| baseline (sources only) | 24, 20, 21 | 0 |
+| app VolumeEffect | 131, 131, 128 | ~108 |
+| plain GainNode | 24, 19, 21 | ~0 |
+| app ReverbEffect | 1949, 1878, 1758 | ~1840 |
+| plain-parameter reverb | 1395, 1338, 1277 | ~1315 |
+
+- VOLUME's entire cost is plumbing: ~100% saved.
+- REVERB: ~28% saved. Most of its cost is real DSP (8 feedback comb filters + 8 allpass filters), so a cheaper
+  reverb needs a different algorithm (e.g. `ConvolverNode` or a single AudioWorklet), not just constant parameters.
+- Per instance: reverb ~1.23% -> ~0.88% of the real-time budget; a leak_demo track (VOLUME + REVERB) ~1.3% -> ~0.9%.
+- Constant parameters only cover unautomated parameters. Automated ones can schedule directly on the real
+  `AudioParam` (see "Design: effect chain reuse" in plan.md), and live bypass then needs a different mechanism.
