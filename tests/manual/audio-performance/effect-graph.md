@@ -45,15 +45,20 @@ Node counts are per copy of the graph (from the table in section 4).
 
 ```mermaid
 flowchart LR
-    t1["Track 1<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx1["Track 1 Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix["Mix Gain<br/>+ 1 node"]:::wrap
-    t2["Track 2<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx2["Track 2 Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix
-    gapT["⋮"]:::gap ~~~ gapF["⋮"]:::gap ~~~ mix
-    tn["Track n<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fxn["Track n Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix
-    mix --> m0["Track 0 Effects<br/>(Mix Track)<br/>+ 12-65 nodes per effect"]:::ar --> out["Shared Output Gain<br/>+ 1 node, lives for the whole page"]:::wrap --> dest(("Speakers"))
+    subgraph rebuilt["Rebuilt on every Play, re-run, seek, and loop pass"]
+        direction LR
+        t1["Track 1<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx1["Track 1 Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix["Mix Gain<br/>+ 1 node"]:::wrap
+        t2["Track 2<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fx2["Track 2 Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix
+        gapT["⋮"]:::gap ~~~ gapF["⋮"]:::gap ~~~ mix
+        tn["Track n<br/>+ 1 source node per clip repeat<br/>+ 1 gain node"]:::dsp --> fxn["Track n Effects<br/>+ 12-65 nodes per effect"]:::ar --> mix
+        mix --> m0["Track 0 Effects<br/>(Mix Track)<br/>+ 12-65 nodes per effect"]:::ar
+    end
+    m0 --> out["Shared Output Gain<br/>+ 1 node, lives for the whole page"]:::wrap --> dest(("Speakers"))
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
     classDef gap fill:none,stroke:none,font-size:24px
+    style rebuilt fill:none,stroke:#6b7280,stroke-width:2px,stroke-dasharray:6 4
 ```
 
 **Per graph:** `2 + Σ tracks (1 + clip repeats + effect nodes)`. A track with no effects is just its gain plus
