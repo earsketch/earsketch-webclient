@@ -6,7 +6,7 @@ and `src/audio/common.ts`. Measurements are from `process.md` (experiments 2, 6 
 
 Contents:
 
-1. [Where effects sit in playback](#1-where-effects-sit-in-playback)
+1. [Where effects sit in playback](#1-where-effects-sit-in-playback): [project level](#1a-project-level), [track level](#1b-track-level)
 2. [The building blocks](#2-the-building-blocks)
 3. [What "audio rate" means here](#3-what-audio-rate-means-here)
 4. [Every effect, counted](#4-every-effect-counted)
@@ -35,46 +35,63 @@ flowchart LR
 
 Every `player.play()` (each Play, re-run, seek, **and loop pass**) calls `playTrack` for every track, which builds
 a fresh effect chain with `buildEffectGraph`. Effects are chained in the order they were first set on the track.
-Each clip repetition is its own source node, and all of a track's sources feed the track gain.
 
-Below is one `leak_demo.py` track (VOLUME then REVERB) with every effect opened up. Solid edges carry audio. Dotted
-edges are control signals: each orange box is one parameter (2 always-running `ConstantSourceNode`s + a gate,
-see 2a), and it drives its target parameters **at audio rate**, every sample. Red nodes have at least one such
-parameter. "via inverter" means the signal passes through a gain of -1 first, so that `wet = 1 - dry`.
+### 1a. Project level
+
+Each track's effect chain ends in the shared mix gain. The mix runs through track 0's (the mix track's) effects
+and then the shared output gain, which the player creates once and keeps for the whole page session.
 
 ```mermaid
 flowchart LR
-    subgraph track["Track n: built again on every play / re-run / loop pass"]
+    t1["Track 1<br/>clips + effect chain"]:::dsp --> mix["mix gain"]:::wrap
+    t2["Track 2<br/>clips + effect chain"]:::dsp --> mix
+    tn["Track n<br/>clips + effect chain"]:::dsp --> mix
+    mix --> m0["track 0 (mix track) effects"]:::dsp --> out["shared output gain<br/>(lives for the whole page)"]:::wrap --> dest(("speakers"))
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+```
+
+Everything left of the shared output gain is rebuilt on every play and loop pass. Because the old copies stay
+connected to that shared output, they remain part of the live graph (the leak, below).
+
+### 1b. Track level
+
+One `leak_demo.py` track (VOLUME then REVERB) with every effect opened up. Each clip repetition is its own source
+node, and all of a track's sources feed the track gain. Solid edges carry audio. Dotted edges are control signals:
+each orange box is one parameter (2 always-running `ConstantSourceNode`s + a gate, see 2a), and it drives its target
+parameters **at audio rate**, every sample. Red nodes have at least one such parameter. "via inverter" means the
+signal passes through a gain of -1 first, so that `wet = 1 - dry`.
+
+```mermaid
+flowchart LR
+    c1["clip source<br/>(repeat 1)"]:::dsp --> tg["track gain"]:::wrap
+    c2["clip source<br/>(repeat 2)"]:::dsp --> tg
+
+    subgraph VOL["VOLUME: 12 nodes"]
         direction LR
-        c1["clip source<br/>(repeat 1)"]:::dsp --> tg["track gain"]:::wrap
-        c2["clip source<br/>(repeat 2)"]:::dsp --> tg
-
-        subgraph VOL["VOLUME: 12 nodes"]
-            direction LR
-            vin["input"]:::wrap --> vgain["volume gain"]:::ar --> vwet["bypass (wet)"]:::ar --> vout["out"]:::wrap
-            vin --> vdry["bypassDry"]:::ar --> vout
-            vGAIN(["GAIN"]):::csn -.-> vgain
-            vBYP(["BYPASS"]):::csn -.-> vdry
-            vBYP -.->|"via inverter"| vwet
-        end
-
-        subgraph REV["REVERB: 57 nodes"]
-            direction LR
-            rin["input"]:::wrap --> fv["Freeverb<br/>8 combs: lowpass + feedback gain each<br/>8 allpass, routing"]:::ar --> rwet["wetLevel"]:::ar --> rbyp["bypass (wet)"]:::ar --> rout["out"]:::wrap
-            rin --> rdry["dryLevel"]:::ar --> rbyp
-            rin --> rbdry["bypassDry"]:::ar --> rout
-            rDAMP(["REVERB_DAMPFREQ"]):::csn -.->|"x8 lowpass frequency"| fv
-            rTIME(["REVERB_TIME"]):::csn -.->|"x8 feedback gain"| fv
-            rMIX(["MIX"]):::csn -.-> rwet
-            rMIX -.->|"via inverter"| rdry
-            rBYP(["BYPASS"]):::csn -.-> rbdry
-            rBYP -.->|"via inverter"| rbyp
-        end
-
-        tg --> vin
-        vout --> rin
+        vin["input"]:::wrap --> vgain["volume gain"]:::ar --> vwet["bypass (wet)"]:::ar --> vout["out"]:::wrap
+        vin --> vdry["bypassDry"]:::ar --> vout
+        vGAIN(["GAIN"]):::csn -.-> vgain
+        vBYP(["BYPASS"]):::csn -.-> vdry
+        vBYP -.->|"via inverter"| vwet
     end
-    rout --> mix["mix gain"]:::wrap --> m0["track 0 (mix track) effects"]:::dsp --> out["shared output gain"]:::wrap --> dest(("speakers"))
+
+    subgraph REV["REVERB: 57 nodes"]
+        direction LR
+        rin["input"]:::wrap --> fv["Freeverb<br/>8 combs: lowpass + feedback gain each<br/>8 allpass, routing"]:::ar --> rwet["wetLevel"]:::ar --> rbyp["bypass (wet)"]:::ar --> rout["out"]:::wrap
+        rin --> rdry["dryLevel"]:::ar --> rbyp
+        rin --> rbdry["bypassDry"]:::ar --> rout
+        rDAMP(["REVERB_DAMPFREQ"]):::csn -.->|"x8 lowpass frequency"| fv
+        rTIME(["REVERB_TIME"]):::csn -.->|"x8 feedback gain"| fv
+        rMIX(["MIX"]):::csn -.-> rwet
+        rMIX -.->|"via inverter"| rdry
+        rBYP(["BYPASS"]):::csn -.-> rbdry
+        rBYP -.->|"via inverter"| rbyp
+    end
+
+    tg --> vin
+    vout --> rin
+    rout --> mix["to mix gain (1a)"]:::wrap
 
     classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
     classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
