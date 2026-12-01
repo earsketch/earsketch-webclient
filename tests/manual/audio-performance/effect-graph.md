@@ -146,6 +146,50 @@ flowchart LR
 
 One parameter can fan out to several targets. For example, REVERB_DAMPFREQ drives all 8 comb filters.
 
+#### Why two sources
+
+The target parameter's own `.value` is forced to 0, and Web Audio adds every signal connected to a parameter
+to that value. So the parameter's real value is the sum of the two sources:
+
+```
+param = default source + (gate x automation source)
+      = default        + (gate x (value - default))
+```
+
+- **Default source** (named `bypass` in the code): holds the parameter's default value. It never changes.
+- **Automation source**: carries the script's values as an offset from the default. `setEffect` values and
+  ramps are scheduled on its `offset` (`setValueAtTime` / `linearRampToValueAtTime`), then pass through the gate.
+- **Gate**: the DAW's per-parameter bypass. Gate 1 means default + offset = the script's value. Gate 0 drops the
+  automation, so the parameter falls back to its default without rescheduling anything.
+
+Example, `setEffect(1, VOLUME, GAIN, -18)` (GAIN's default is 0 dB):
+
+| | Value |
+|---|---|
+| default source | 1.0 (0 dB) |
+| automation source | 0.126 - 1.0 = -0.874 (-18 dB is 0.126) |
+| volume gain, gate open | 1.0 + (-0.874) = **0.126** |
+| volume gain, DAW bypass (gate closed) | 1.0 + 0 = **1.0** |
+
+Neither source changes value unless automation is scheduled on it, yet both are started when the graph is built
+and run every sample for as long as the graph exists. Neither is ever stopped, because `destroy()` does nothing.
+That is also why a replaced graph never goes away (the leak).
+
+#### The counting rule
+
+Every parameter costs **2 always-running sources + 1 gate**, whether the script sets it or not. Every effect has a
+BYPASS parameter (from the base class), and every effect with a wet/dry mix also has MIX. So:
+
+| Effect | Parameters | Always-running sources |
+|---|---|---|
+| VOLUME | BYPASS, GAIN | 4 |
+| DELAY | BYPASS, MIX, DELAY_TIME, DELAY_FEEDBACK | 8 |
+| REVERB | BYPASS, MIX, REVERB_TIME, REVERB_DAMPFREQ | 8 |
+| CHORUS | BYPASS, MIX, CHORUS_LENGTH, CHORUS_RATE, CHORUS_MOD, + 8 voice gains | 26 |
+
+The naming is easy to misread. The `bypass` source inside every parameter is just the default value. It is
+unrelated to the effect's BYPASS *parameter* (2b), which is itself built from one of these 3-node parameters.
+
 ### 2b. The `Effect` base wrapper: 5 gains + the BYPASS parameter = 8 nodes
 
 Crossfades between the dry input and the processed signal. An inverter makes `wet = 1 - dry`.
