@@ -68,7 +68,7 @@ export async function librarySample(count = 120, seed = 1) {
 }
 
 // The real-time playback graph, rendered offline: same playTrack wiring as player.ts, no limiter, no fade.
-async function renderLive(dawData) {
+export async function renderLive(dawData) {
     const tempoMap = new TempoMap(dawData)
     const duration = tempoMap.measureToTime(dawData.length + 1)
     const context = new OfflineAudioContext(2, Math.ceil(44100 * duration), 44100)
@@ -116,4 +116,19 @@ export async function wavBase64(sounds, count, measures = 4, which = "live") {
     let bin = ""
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
     return btoa(bin)
+}
+
+// Run a script and report live-path levels per measure, e.g. for scripts/amplitude_crash.py.
+export async function scriptLevels(code, language = "python") {
+    const dawData = await runner.run(language, code)
+    const buffer = await renderLive(dawData)
+    const tempoMap = new TempoMap(dawData)
+    const rows = []
+    for (let m = 1; m <= dawData.length; m++) {
+        const a = Math.floor(tempoMap.measureToTime(m) * 44100), b = Math.floor(tempoMap.measureToTime(m + 1) * 44100)
+        const slice = new AudioBuffer({ numberOfChannels: 2, length: Math.max(1, Math.min(b, buffer.length) - a), sampleRate: 44100 })
+        for (let c = 0; c < 2; c++) slice.copyToChannel(buffer.getChannelData(c).subarray(a, b), c)
+        rows.push({ measure: m, ...stats(slice) })
+    }
+    return rows
 }
