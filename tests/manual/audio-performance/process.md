@@ -425,3 +425,90 @@ Side observations:
   experiment 5. This is consistent with stretch cost growing faster than input length.
 - 2000 `insertMediaSection` calls took ~3.2 s of script execution vs ~0.32 s for 1000 calls in experiment 5,
   so the API calls may cost more than linearly in the number of clips (not investigated).
+
+## 2026-12-01: Experiment 9, effect and node cost benchmark
+
+New page `bench/effect-bench.html`, served by the dev server at
+`/tests/manual/audio-performance/bench/effect-bench.html` (options `?n=20&seconds=20&reps=5&nodes=1&effects=1`).
+Unlike 2b it skips the runner and the script: it builds the effect classes from `effectlibrary.ts` directly,
+the way `buildEffectGraph` does for a script that sets the default parameter once. Each case puts N = 20 copies
+in parallel behind one looping stereo noise source in an OfflineAudioContext, renders 20 s of 44.1 kHz audio,
+and reports the median of 5 renders (after a warm-up), minus a source-only baseline (~6 ms), divided by N.
+The unit is **render-thread ms per second of audio for one copy**, so 10 ms/s = 1% of one core.
+Raw numbers: `bench/results-2026-12-01-mac.json`, plus `bench/results-2026-12-01-mac-nodes-lfo.json` for a
+nodes-only rerun that added the LFO-driven cases (Apple Silicon Mac, Chrome 158). A 4-copy, 2 s smoke
+run gave the same ranking within ~5%.
+
+### 9a. Effects
+
+| Effect | Nodes | ms per audio second | Copies per core | 2b (share of budget) |
+|---|---|---|---|---|
+| PITCHSHIFT | 18 | 18.2 | 55 | 1.25% |
+| REVERB | 57 | 11.7 | 85 | 1.30% |
+| PHASER | 34 | 9.3 | 108 | 0.98% |
+| CHORUS | 65 | 7.4 | 135 | 0.59% |
+| EQ3BAND | 35 | 4.2 | 237 | 0.23% |
+| FLANGER | 27 | 2.9 | 348 | 0.30% |
+| RINGMOD | 25 | 2.6 | 392 | 0.24% |
+| TREMOLO | 25 | 2.5 | 404 | 0.24% |
+| COMPRESSOR | 15 | 2.4 | 414 | 0.18% |
+| BANDPASS | 24 | 2.2 | 459 | 0.14% |
+| FILTER | 21 | 2.1 | 477 | 0.14% |
+| WAH | 18 | 1.9 | 523 | 0.12% |
+| DELAY | 22 | 1.8 | 560 | 0.19% |
+| DISTORTION | 17 | 1.4 | 721 | 0.13% |
+| PAN | 16 | 1.1 | 913 | 0.11% |
+| VOLUME | 12 | 0.8 | 1296 | 0.06% |
+
+### 9b. Single node types
+
+Processing nodes run as N parallel copies fed by the source. The "audio-rate" cases share one
+`ConstantSourceNode` driving that parameter on every copy (a constant signal, as `makeParam` produces). The
+"LFO-driven" cases share one oscillator, so the value changes every sample (as in PHASER, CHORUS, FLANGER, TREMOLO).
+LFO rows are from the rerun; the other rows agreed with the first run within 3%.
+
+| Node | ms per audio second | Copies per core |
+|---|---|---|
+| AudioWorkletNode (pitchshifter) | 17.0 | 59 |
+| BiquadFilterNode, LFO-driven frequency | 1.98 | 506 |
+| DynamicsCompressorNode | 1.97 | 509 |
+| BiquadFilterNode, audio-rate frequency | 0.77 | 1296 |
+| BiquadFilterNode, fixed | 0.59 | 1686 |
+| OscillatorNode | 0.35 | 2903 |
+| DelayNode, LFO-driven delayTime | 0.30 | 3289 |
+| DelayNode, audio-rate delayTime | 0.26 | 3842 |
+| DelayNode, fixed | 0.22 | 4577 |
+| WaveShaperNode | 0.20 | 5025 |
+| GainNode, LFO-driven gain | 0.11 | 8772 |
+| ChannelMergerNode (2 in) | 0.11 | 9112 |
+| GainNode, audio-rate gain | 0.09 | 10870 |
+| GainNode, fixed | 0.055 | 18100 |
+| ConstantSourceNode | 0.05 | 19900 |
+| AudioBufferSourceNode (stereo) | 0.05 | 19802 |
+
+### Observations
+
+- **PITCHSHIFT is the most expensive effect per copy**, slightly ahead of REVERB (2b, a single render each,
+  had them in the other order, within its +/-10%). Almost all of it is the worklet: one pitchshifter node alone
+  costs 17.0 of PITCHSHIFT's 18.2 ms/s.
+- The ranking otherwise matches 2b: PITCHSHIFT and REVERB, then PHASER and CHORUS, then everything else at
+  under a quarter of REVERB. The absolute numbers are about 0.9-1.3x 2b's, except **EQ3BAND, which is ~1.8x**
+  here. That's not explained yet; 2b set EQ3BAND through `stress.py`, here only its default param is set.
+- **Node costs add up.** VOLUME (8 gains + 4 constant sources) predicts 8 × 0.07 + 4 × 0.05 = 0.76 ms/s against
+  0.77 measured. The cheap effects (VOLUME through FILTER) are mostly this plumbing.
+- **A biquad whose frequency changes every sample costs 3.3x a fixed one** (1.98 vs 0.59 ms/s), because
+  Chrome recomputes the filter coefficients per sample. With that, PHASER adds up: 4 LFO-driven allpass
+  filters (7.9) + delay, LFO, 12 constant sources and ~16 gains (~2.3) ≈ 10.2, against 9.3 measured.
+  PHASER is expensive because its LFO really does sweep 4 filters, not because of the wrapper.
+- **A constant audio-rate signal is cheap.** Driving a biquad with a `ConstantSourceNode` adds only ~30%
+  (0.59 → 0.77), not the 3.3x of a changing signal. Chrome appears to detect a signal that is constant
+  across the 128-sample block and compute the coefficients once. So `makeParam`'s constant sources mostly cost
+  their own **extra nodes** (sources, gates, inverters), not per-sample parameter math. Automation ramps, which
+  change every sample, would pay the full per-sample price while they run. This revises hypothesis 2 and the
+  "expensive" note on biquad params in effect-graph.md section 4.
+- A compressor node is ~3x a biquad, so COMPRESSOR (15 nodes) costs more than FILTER (21).
+- Caveat: offline rendering has no deadlines. Real-time playback fails before 100% of a core
+  (REVERB failed at 60-80 copies in real time, vs. 85 per core here).
+- Harness note: each OfflineAudioContext loads its own copy of the pitchshift WASM worklet. After many contexts,
+  Chrome sometimes failed to register the processor and the node constructor threw. The page now loads the
+  worklet only for the pitchshift cases and retries on a fresh context.

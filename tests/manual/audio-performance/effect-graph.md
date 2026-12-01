@@ -109,7 +109,7 @@ only the middle differs.
 - [COMPRESSOR](#compressor-15-nodes-6-sources-2-audio-rate-gains--2-k-rate-compressor-params): 15 nodes, one compressor with k-rate params, no MIX
 - [DISTORTION](#distortion-17-nodes-4-sources-4-audio-rate-gains): 17 nodes, fixed waveshaper, only wrapper params
 - [WAH](#wah-18-nodes-6-sources-4-audio-rate-gains--1-biquad-frequency): 18 nodes, one bandpass with an audio-rate frequency
-- [PITCHSHIFT](#pitchshift-18-nodes-6-sources-4-audio-rate-gains--1-worklet-param): 18 nodes, one AudioWorklet, expensive per node
+- [PITCHSHIFT](#pitchshift-18-nodes-6-sources-4-audio-rate-gains--1-worklet-param): 18 nodes, one AudioWorklet, the most expensive per instance
 - [FILTER](#filter-21-nodes-8-sources-4-audio-rate-gains--2-biquad-params): 21 nodes, one lowpass with audio-rate frequency and Q
 - [DELAY](#delay-22-nodes-8-sources-5-audio-rate-gains--1-delaytime): 22 nodes, a delay line with a feedback loop
 - [BANDPASS](#bandpass-24-nodes-10-sources-4-audio-rate-gains--2-biquad-params): 24 nodes, one bandpass, two params summed into Q
@@ -118,7 +118,7 @@ only the middle differs.
 - [FLANGER](#flanger-27-nodes-10-sources--1-lfo-5-audio-rate-gains--1-delaytime--1-oscillator-frequency): 27 nodes, an LFO on a short delay, with feedback
 - [PHASER](#phaser-34-nodes-12-sources--1-lfo-5-audio-rate-gains--4-biquad-frequencies--1-oscillator-frequency): 34 nodes, an LFO sweeping 4 allpass filters
 - [EQ3BAND](#eq3band-35-nodes-16-sources-4-audio-rate-gains--6-biquad-params): 35 nodes, 3 filters, 6 audio-rate params
-- [REVERB](#reverb-57-nodes-8-sources-12-audio-rate-gains--8-biquad-frequencies): 57 nodes, Freeverb, the most expensive per instance
+- [REVERB](#reverb-57-nodes-8-sources-12-audio-rate-gains--8-biquad-frequencies): 57 nodes, Freeverb, the second most expensive per instance
 - [CHORUS](#chorus-65-nodes-26-sources--1-lfo-13-audio-rate-gains--8-delaytimes--1-oscillator-frequency): 65 nodes, 8 delay voices driven by an LFO, the most nodes
 
 #### VOLUME: 12 nodes, 4 always-running sources, 3 audio-rate params
@@ -744,13 +744,15 @@ effect is computed per sample, even one the script never changes. What that cost
 |---|---|---|
 | `GainNode.gain` | a multiply per sample: cheap, but it adds up across many wrapper gains | wrappers, VOLUME, feedback loops |
 | `DelayNode.delayTime` | interpolated read position per sample | DELAY, CHORUS, FLANGER |
-| `BiquadFilterNode.frequency` / `Q` / `gain` | **filter coefficients recomputed per sample** (expensive) | FILTER, BANDPASS, EQ3BAND, WAH, PHASER, REVERB combs |
+| `BiquadFilterNode.frequency` / `Q` / `gain` | **filter coefficients recomputed per sample** when the value changes (3.3x a fixed biquad); a constant signal costs only ~1.3x | FILTER, BANDPASS, EQ3BAND, WAH, PHASER, REVERB combs |
 | `OscillatorNode.frequency` | per-sample frequency | LFOs (CHORUS, FLANGER, PHASER, TREMOLO, RINGMOD) |
 | `DynamicsCompressorNode` params | k-rate by spec: once per quantum | COMPRESSOR |
 | pitchshift worklet `shift` | per sample (defined by the worklet) | PITCHSHIFT |
 
 LFO-driven parameters (chorus delay times, phaser filter frequencies, tremolo/ringmod gains) really do need
-audio rate. The constant-source parameters in almost all scripts don't.
+audio rate. The constant-source parameters in almost all scripts don't. Measured in experiment 9
+(`process.md`): Chrome appears to compute a block-constant signal once per block, so the constant sources
+mostly cost their own extra nodes. The per-sample price is real only for LFOs and automation ramps.
 
 ---
 
@@ -778,7 +780,9 @@ Always-running sources = `ConstantSourceNode`s (+ LFO `OscillatorNode`s).
 | REVERB | 57 | 8 | 12 gains + 8 biquad | 37 | 1.30% |
 | CHORUS | 65 | 26 + 1 LFO | 13 gains + 8 delayTime + 1 osc | 18 | 0.59% |
 
-\* Share of the real-time audio budget per instance, Apple Silicon Mac (experiment 2b).
+\* Share of the real-time audio budget per instance, Apple Silicon Mac (experiment 2b). Experiment 9 re-measured
+each effect in isolation (`bench/effect-bench.html`, median of 5) and got the same order, except PITCHSHIFT (1.8%)
+edges out REVERB (1.2%) and EQ3BAND measures ~1.8x higher (0.42%).
 
 Patterns:
 - **Plumbing outnumbers DSP in almost every effect.** VOLUME is 1 gain of real work inside 11 nodes of plumbing;
