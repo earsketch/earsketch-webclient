@@ -6,12 +6,13 @@ and `src/audio/common.ts`. Measurements are from `process.md` (experiments 2, 6 
 
 Contents:
 
-1. [Effects in the playback graph](#1-effects-in-the-playback-graph): [project level](#1a-project-level), [inside each effect](#1b-inside-each-effect)
-2. [The building blocks](#2-the-building-blocks)
-3. [What "audio rate" means here](#3-what-audio-rate-means-here)
-4. [Every effect, counted](#4-every-effect-counted)
-5. [REVERB in full](#5-reverb-in-full)
-6. [Refactor stages](#6-refactor-stages)
+1. [Where effects sit in playback](#1-where-effects-sit-in-playback)
+2. [Inside each effect](#2-inside-each-effect)
+3. [The building blocks](#3-the-building-blocks)
+4. [What "audio rate" means here](#4-what-audio-rate-means-here)
+5. [Every effect, counted](#5-every-effect-counted)
+6. [REVERB in full](#6-reverb-in-full)
+7. [Refactor stages](#7-refactor-stages)
 
 Diagram legend, used throughout:
 
@@ -31,17 +32,15 @@ flowchart LR
 
 ---
 
-## 1. Effects in the playback graph
+## 1. Where effects sit in playback
 
 Every `player.play()` (each Play, re-run, seek, **and loop pass**) calls `playTrack` for every track, which builds
 a fresh effect chain with `buildEffectGraph`. Effects are chained in the order they were first set on the track.
 
-### 1a. Project level
-
 Each track's clips feed its track gain, then its effect chain (red: its parameters are driven at audio
-rate, see 1b), which ends in the shared mix gain. The mix runs through track 0's (the mix track's) effects
+rate, see section 2), which ends in the shared mix gain. The mix runs through track 0's (the mix track's) effects
 and then the master volume (a gain node), which the player creates once and keeps for the whole page session.
-Node counts are per copy of the graph (from the table in section 4).
+Node counts are per copy of the graph (from the table in section 5).
 
 ```mermaid
 ---
@@ -93,11 +92,13 @@ Clip sources are created only for clips in the play range, and they stop and get
 effect nodes are what accumulate: in loop mode everything in the dashed box exists twice (current pass + next pass), and
 until the leak is fixed every replaced copy stays connected to the master volume.
 
-### 1b. Inside each effect
+---
 
-Representative effects, opened up. Each red Effect box in 1a is one of these, chained in the order the
+## 2. Inside each effect
+
+Representative effects, opened up. Each red Effect box in section 1 is one of these, chained in the order the
 effects were first set on the track. Solid edges carry audio. Dotted edges are control signals: each orange box is one
-parameter (2 always-running `ConstantSourceNode`s + a gate, see 2a), and it drives its target parameters **at audio
+parameter (2 always-running `ConstantSourceNode`s + a gate, see 3a), and it drives its target parameters **at audio
 rate**, every sample. Red nodes have at least one such parameter. "via inverter" means the signal passes through a
 gain of -1 first, so each wet/dry pair always sums to 1. Every effect except VOLUME (and PAN, COMPRESSOR) shares the same
 wet/dry (MIX) and bypass (BYPASS) wrapper; only the middle differs.
@@ -152,7 +153,7 @@ flowchart LR
 
 #### REVERB: 57 nodes, 8 sources, 12 audio-rate gains + 8 biquad frequencies
 
-Freeverb: 37 nodes of real DSP (section 5 has the full graph). REVERB_TIME and REVERB_DAMPFREQ each fan out to all 8
+Freeverb: 37 nodes of real DSP (section 6 has the full graph). REVERB_TIME and REVERB_DAMPFREQ each fan out to all 8
 comb filters.
 
 ```mermaid
@@ -255,11 +256,11 @@ keep running. That is the leak (experiments 1 and 6).
 
 ---
 
-## 2. The building blocks
+## 3. The building blocks
 
 Every effect is built from three pieces. One user-visible effect is several of these stacked.
 
-### 2a. A parameter (`makeParam`): 3 nodes, 2 of them always-running sources
+### 3a. A parameter (`makeParam`): 3 nodes, 2 of them always-running sources
 
 Each effect parameter, automated or not, gets this. The parameter's own value is set to 0, and its real value
 arrives as an audio signal: a constant source holding the default, plus a second constant source carrying
@@ -319,7 +320,7 @@ BYPASS parameter (from the base class), and every effect with a wet/dry mix also
 | CHORUS | BYPASS, MIX, CHORUS_LENGTH, CHORUS_RATE, CHORUS_MOD, + 8 voice gains | 26 |
 
 The naming is easy to misread. The `bypass` source inside every parameter is just the default value. It is
-unrelated to the effect's BYPASS *parameter* (2b), which is itself built from one of these 3-node parameters.
+unrelated to the effect's BYPASS *parameter* (3b), which is itself built from one of these 3-node parameters.
 
 #### Assessment: is two sources per parameter a good design?
 
@@ -363,10 +364,10 @@ The DAW bypass toggle is the one real loss: it moves from "flip a gate" to resch
 click, instead of every sample for every parameter.
 
 **Recommendation:** plain values by default, direct scheduling for automation, bypass handled in JavaScript
-(stage 2 in section 6). A middle ground keeps the two-source design only for parameters that are actually
+(stage 2 in section 7). A middle ground keeps the two-source design only for parameters that are actually
 automated *and* bypassable in the DAW, but given the cost and the leak risk the simpler model is preferable.
 
-### 2b. The `Effect` base wrapper: 5 gains + the BYPASS parameter = 8 nodes
+### 3b. The `Effect` base wrapper: 5 gains + the BYPASS parameter = 8 nodes
 
 Crossfades between the dry input and the processed signal. An inverter makes `wet = 1 - dry`.
 
@@ -382,7 +383,7 @@ flowchart LR
     classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
 ```
 
-### 2c. `MixableEffect`: adds a wet/dry MIX, another 3 gains + the MIX parameter = 6 nodes
+### 3c. `MixableEffect`: adds a wet/dry MIX, another 3 gains + the MIX parameter = 6 nodes
 
 Used by every effect with a MIX parameter (all but VOLUME, PAN, COMPRESSOR, TEMPO).
 
@@ -403,7 +404,7 @@ So **every effect with MIX starts at 14 nodes and 4 always-running sources** bef
 
 ---
 
-## 3. What "audio rate" means here
+## 4. What "audio rate" means here
 
 An `AudioParam` with something connected to it is computed for **every sample** (128 per render quantum),
 instead of once per quantum or once when set. `makeParam` connects every parameter, so every parameter of every
@@ -423,7 +424,7 @@ audio rate. The constant-source parameters in almost all scripts don't.
 
 ---
 
-## 4. Every effect, counted
+## 5. Every effect, counted
 
 Counted from `effectlibrary.ts`. "Driven params" = AudioParams receiving an audio-rate signal.
 Always-running sources = `ConstantSourceNode`s (+ LFO `OscillatorNode`s).
@@ -457,7 +458,7 @@ Patterns:
 
 ---
 
-## 5. REVERB in full
+## 6. REVERB in full
 
 57 nodes. The 8 comb filters each loop a delay through a lowpass and a feedback gain. REVERB_TIME drives all 8
 feedback gains and REVERB_DAMPFREQ drives all 8 lowpass frequencies, so **16 parameters are driven at audio rate
@@ -510,7 +511,7 @@ flowchart LR
 
 ---
 
-## 6. Refactor stages
+## 7. Refactor stages
 
 Shown for one `leak_demo.py` track (VOLUME then REVERB), today ~70 nodes. Each stage keeps the sound identical
 unless noted, and is checked with an offline render comparison.
