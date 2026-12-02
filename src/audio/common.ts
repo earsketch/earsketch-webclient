@@ -2,7 +2,6 @@
 import { buildEffectGraph } from "./effects"
 import { Effect } from "./effectlibrary"
 import { Clip, Track } from "common"
-import context from "./context"
 import esconsole from "../esconsole"
 import { TempoMap } from "../app/tempo"
 
@@ -18,22 +17,27 @@ export interface TrackGraph {
 }
 
 export function clearAudioGraph(projectGraph: ProjectGraph, delay = 0) {
+    // Use the graph's own context: the renderer clears graphs built on an OfflineAudioContext.
+    const time = projectGraph.mix.context.currentTime + delay
     for (const track of projectGraph.tracks) {
-        track.output.gain.setValueAtTime(0, context.currentTime + delay)
+        track.output.gain.setValueAtTime(0, time)
         for (const source of track.clips) {
             if (source !== undefined) {
-                source.stop(context.currentTime + delay)
+                source.stop(time)
                 window.setTimeout(() => source.disconnect(), delay * 1000)
             }
         }
     }
-    projectGraph.mix.gain.setValueAtTime(0, context.currentTime + delay)
+    projectGraph.mix.gain.setValueAtTime(0, time)
     window.setTimeout(() => {
+        // Detach everything from the master output so the old graph stops being processed and can be collected.
         for (const track of projectGraph.tracks) {
             for (const effect of Object.values(track.effects)) {
                 effect.destroy()
             }
+            track.output.disconnect()
         }
+        projectGraph.mix.disconnect()
     }, delay * 1000)
 }
 
