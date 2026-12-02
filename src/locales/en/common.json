@@ -48,6 +48,7 @@
     "debug.liveBuffers": "Live AudioBuffers (incl. garbage)",
     "debug.soundCache": "Sound cache entries",
     "debug.jsHeap": "JS heap",
+    "debug.deviceMemory": "Device memory (navigator)",
     "debug.longestTask": "Longest task (last 5 s)",
     "debug.fps": "Frames / s",
     "debug.dawContents": "DAW tracks / clips",

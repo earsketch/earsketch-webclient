@@ -41,6 +41,7 @@ interface Sample {
     bufferLiveMB: number
     soundCacheEntries: number
     heapMB: number | null
+    deviceMemoryGB: number | null
     longTaskMaxMs: number
     fps: number
     dawTracks: number
@@ -80,6 +81,8 @@ function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
         bufferLiveMB: getBuffers().liveBytes / MB,
         soundCacheEntries: Object.keys(audioLibrary.cache.sounds).length,
         heapMB: memory ? memory.usedJSHeapSize / MB : null,
+        // Approximate RAM in GB, rounded by the browser (Chrome only; not available in Firefox or Safari).
+        deviceMemoryGB: (window.navigator as any).deviceMemory ?? null,
         longTaskMaxMs: longTasks.maxMs,
         fps,
         dawTracks: Math.max(dawTracks.length - 1, 0), // excluding the mix track
@@ -229,6 +232,7 @@ export const Debug = () => {
                             <DetailRow label={t("debug.liveBuffers")} value={`${fmt(s.bufferLiveMB, 1)} MB`} />
                             <DetailRow label={t("debug.soundCache")} value={String(s.soundCacheEntries)} />
                             <DetailRow label={t("debug.jsHeap")} value={s.heapMB === null ? "–" : `${fmt(s.heapMB)} MB`} />
+                            <DetailRow label={t("debug.deviceMemory")} value={s.deviceMemoryGB === null ? "–" : `${s.deviceMemoryGB} GB`} />
                             <DetailRow label={t("debug.longestTask")} value={`${fmt(s.longTaskMaxMs)} ms`} />
                             <DetailRow label={t("debug.fps")} value={fmt(s.fps)} />
                             <DetailRow label={t("debug.dawContents")} value={`${s.dawTracks} / ${s.dawClips}`} />
