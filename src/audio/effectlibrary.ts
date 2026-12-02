@@ -90,7 +90,33 @@ export class Effect {
         this.sources.push(source)
     }
 
-    destroy() {}
+    // Fade-out before an effect is released, so cutting a ringing tail (e.g. a reverb on the mix track) doesn't click.
+    static RELEASE_TIME = 0.02
+    private destroyed = false
+
+    // Release the effect: fade its output, stop its sources, then disconnect it. Once disconnected, nothing
+    // reaches the destination through it, so its nodes stop being processed and can be garbage-collected.
+    destroy() {
+        if (this.destroyed) return
+        this.destroyed = true
+        const now = this.context.currentTime
+        const end = now + Effect.RELEASE_TIME
+        this.out.gain.cancelScheduledValues(now)
+        this.out.gain.setValueAtTime(this.out.gain.value, now)
+        this.out.gain.linearRampToValueAtTime(0, end)
+        for (const source of this.sources) {
+            source.stop(end)
+        }
+        // Disconnect slightly after the fade has finished on the audio thread.
+        window.setTimeout(() => {
+            this.input.disconnect()
+            this.out.disconnect()
+            this.release()
+        }, (Effect.RELEASE_TIME + 0.05) * 1000)
+    }
+
+    // Free resources beyond the node graph. Called once, after the effect is disconnected.
+    protected release() {}
 
     static scale(parameter: string, value: number) {
         return (this.PARAMETERS[parameter].scale ?? (x => x))(value, this.PARAMETERS[parameter])
@@ -501,14 +527,11 @@ export class PitchshiftEffect extends MixableEffect {
         this.setupParam("PITCHSHIFT_SHIFT", this.shifter.parameters.get("shift")!)
     }
 
-    override destroy() {
-        if (this.shifter) {
-            this.shifter.port.postMessage("destroy")
-            this.shifter.disconnect()
-            this.shifter = null
-        } else {
-            console.error("destroy() called twice; should never happen.")
-        }
+    protected override release() {
+        // Free the WASM shifters in the worklet.
+        this.shifter!.port.postMessage("destroy")
+        this.shifter!.disconnect()
+        this.shifter = null
     }
 }
 
