@@ -20,7 +20,8 @@ interface WrappedAudioParam {
     getBypass(): boolean
 }
 
-function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (AudioParam | AudioNode)[]) {
+// Started sources are added to `sources` so the owning effect can stop them in `destroy()`.
+function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (AudioParam | AudioNode)[], sources: AudioScheduledSourceNode[]) {
     const bypass = new ConstantSourceNode(context, { offset: defaultValue })
     const automation = new ConstantSourceNode(context, { offset: 0 })
     const automationGate = new GainNode(context, { gain: 1 })
@@ -32,6 +33,7 @@ function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (Au
     }
     bypass.start()
     automation.start()
+    sources.push(bypass, automation)
     return {
         setValueAtTime(value: number, time: number) {
             automation.offset.setValueAtTime(value - bypass.offset.value, time)
@@ -60,6 +62,9 @@ export class Effect {
     private out: GainNode
     // This information is needed to determine when all automations are bypassed (to bypass the effect itself).
     automations: Set<string> = new Set()
+    // Every source node this effect started (parameter sources and LFOs). They run until stopped, so
+    // `destroy()` must stop them, or the effect keeps running after its track is cleared.
+    protected sources: AudioScheduledSourceNode[] = []
 
     constructor(context: BaseAudioContext) {
         this.context = context
@@ -79,6 +84,12 @@ export class Effect {
 
     connect(target: AudioNode) { this.out.connect(target) }
 
+    // Start a source node (e.g. an LFO) that runs for the effect's lifetime; `destroy()` stops it.
+    protected startSource(source: AudioScheduledSourceNode) {
+        source.start()
+        this.sources.push(source)
+    }
+
     destroy() {}
 
     static scale(parameter: string, value: number) {
@@ -88,7 +99,7 @@ export class Effect {
     setupParam(name: string, ...controls: (AudioParam | AudioNode)[]) {
         const effectType = this.constructor as typeof Effect
         const defaultValue = effectType.scale(name, effectType.PARAMETERS[name].default)
-        this.parameters[name] = makeParam(this.context, defaultValue, controls)
+        this.parameters[name] = makeParam(this.context, defaultValue, controls, this.sources)
     }
 
     updateBypass() {
@@ -308,7 +319,7 @@ export class ChorusEffect extends MixableEffect {
         const lfoGain = new GainNode(context)
         // Only the first delay node (voice) is active initially.
         const voiceGains = inputDelayGain.map((g, i) => makeParam(context, i === 0 ? 1 : 0, [g.gain]))
-        lfo.start()
+        this.startSource(lfo)
         lfo.connect(lfoGain)
         for (let i = 0; i < ChorusEffect.MAX_VOICES; i++) {
             this.input.connect(inputDelay[i])
@@ -360,7 +371,7 @@ export class FlangerEffect extends MixableEffect {
         const lfo = new OscillatorNode(context)
         // Pre-Refactor comment: "FIXED!? No parameter to change this??"
         const lfoGain = new GainNode(context, { gain: 0.003 })
-        lfo.start()
+        this.startSource(lfo)
         this.input.connect(inputDelay)
         lfo.connect(lfoGain)
         // LFO controls the delay time of the delay element
@@ -394,7 +405,7 @@ export class PhaserEffect extends MixableEffect {
         const shortDelay = new DelayNode(context, { delayTime: 1 / context.sampleRate })
         // Pre-Refactor comment: "FIXED!? No parameter to change this??"
         const lfoGain = new GainNode(context, { gain: 300 })
-        lfo.start()
+        this.startSource(lfo)
         lfo.connect(lfoGain)
         let lastNode = this.input
         for (const filter of allpass) {
@@ -430,7 +441,7 @@ export class TremoloEffect extends MixableEffect {
         const feedback = new GainNode(context, { gain: 0.2 }) // "Some initial value"
         const shortDelay = new DelayNode(context, { delayTime: 1 / context.sampleRate })
         const inputGain = new GainNode(context)
-        lfo.start()
+        this.startSource(lfo)
         this.input.connect(inputGain)
         lfo.connect(lfoGain)
         inputGain.connect(this.output)
@@ -523,7 +534,7 @@ export class RingmodEffect extends MixableEffect {
         // Pre-Refactor commment: "FIXED!? Looks like we don't need to control depth of ring modulation"
         const ringGain = new GainNode(context, { gain: 1.0 })
         const inputGain = new GainNode(context)
-        lfo.start()
+        this.startSource(lfo)
         this.input.connect(inputGain)
         lfo.connect(ringGain)
         inputGain.connect(this.output)
