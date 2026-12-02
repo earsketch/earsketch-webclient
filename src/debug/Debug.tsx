@@ -15,6 +15,7 @@ import * as audioLibrary from "../app/audiolibrary"
 import { getClipCacheStats } from "../app/postRun"
 import { Track } from "../types/common"
 import { getBuffers, getCreated, getLastMeasure, getLiveEffectGraphs, getLongTasks, getRunning } from "./debugStats"
+import { getRunCaches } from "./runCaches"
 
 const HISTORY = 60 // samples (seconds)
 const MB = 2 ** 20
@@ -127,6 +128,37 @@ const Stat = ({ label, value, detail, help, level, children }: {
         <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">{help}</p>
     </section>
 
+// Cache sizes after each of the last few runs, newest first.
+const RunCachesTable = () => {
+    const { t } = useTranslation()
+    const runs = getRunCaches().slice(-8).reverse()
+    const cell = (count: number, bytes: number) => <td className="text-right pl-3 whitespace-nowrap">{count} · {fmt(bytes / MB)}</td>
+    return <section className="px-3 py-2.5 border-l-4 border-l-gray-300 dark:border-l-gray-600 border-b border-b-gray-200 dark:border-b-gray-700">
+        <h3 className="font-semibold">{t("debug.runCaches")}</h3>
+        {runs.length === 0
+            ? <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">{t("debug.runCachesEmpty")}</p>
+            : <table className="w-full mt-1 text-xs">
+                <thead>
+                    <tr className="text-gray-600 dark:text-gray-400">
+                        <th className="text-left font-normal">{t("debug.runCachesRun")}</th>
+                        <th className="text-right font-normal pl-3">{t("debug.runCachesSounds")}</th>
+                        <th className="text-right font-normal pl-3">{t("debug.runCachesTransformed")}</th>
+                        <th className="text-right font-normal pl-3">{t("debug.runCachesClips")}</th>
+                    </tr>
+                </thead>
+                <tbody className="font-mono tabular-nums">
+                    {runs.map(r => <tr key={r.run}>
+                        <td className="text-left">{r.run}</td>
+                        {cell(r.sounds, r.soundBytes)}
+                        {cell(r.transformed, r.transformedBytes)}
+                        {cell(r.clips, r.clipBytes)}
+                    </tr>)}
+                </tbody>
+            </table>}
+        <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">{t("debug.runCachesHelp")}</p>
+    </section>
+}
+
 const DetailRow = ({ label, value }: { label: string, value: string }) =>
     <div className="flex justify-between gap-2">
         <span className="text-gray-700 dark:text-gray-300">{label}</span>
@@ -213,6 +245,7 @@ export const Debug = () => {
                     <Stat label={t("debug.sliceCache")} value={`${fmt(s.clipCacheMB)} MB`}
                         detail={t("debug.sliceCacheEntries", { count: s.clipCacheEntries })}
                         level={s.clipCacheMB > 300 ? "bad" : s.clipCacheMB > 100 ? "warn" : "ok"} help={t("debug.sliceCacheHelp")} />
+                    <RunCachesTable />
                     <Stat label={t("debug.uiBusy")} value={`${fmt(s.busyPct)}%`}
                         level={s.busyPct > 50 ? "bad" : s.busyPct > 20 ? "warn" : "ok"} help={t("debug.uiBusyHelp")} />
                     <Stat label={t("debug.lastRun")}
