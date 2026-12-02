@@ -132,7 +132,7 @@ const Stat = ({ label, value, detail, help, level, children }: {
 const RunCachesTable = () => {
     const { t } = useTranslation()
     const runs = getRunCaches().slice(-8).reverse()
-    const cell = (count: number, bytes: number) => <td className="text-right pl-3 whitespace-nowrap">{count} · {fmt(bytes / MB)}</td>
+    const cell = (count: number, bytes: number) => <td className="text-right pl-2 whitespace-nowrap">{count} · {fmt(bytes / MB)} MB</td>
     return <section className="px-3 py-2.5 border-l-4 border-l-gray-300 dark:border-l-gray-600 border-b border-b-gray-200 dark:border-b-gray-700">
         <h3 className="font-semibold">{t("debug.runCaches")}</h3>
         {runs.length === 0
@@ -141,12 +141,12 @@ const RunCachesTable = () => {
                 <thead>
                     <tr className="text-gray-600 dark:text-gray-400">
                         <th className="text-left font-normal">{t("debug.runCachesRun")}</th>
-                        <th className="text-right font-normal pl-3">{t("debug.runCachesSounds")}</th>
-                        <th className="text-right font-normal pl-3">{t("debug.runCachesTransformed")}</th>
-                        <th className="text-right font-normal pl-3">{t("debug.runCachesClips")}</th>
+                        <th className="text-right font-normal pl-2">{t("debug.runCachesSounds")}</th>
+                        <th className="text-right font-normal pl-2">{t("debug.runCachesTransformed")}</th>
+                        <th className="text-right font-normal pl-2">{t("debug.runCachesClips")}</th>
                     </tr>
                 </thead>
-                <tbody className="font-mono tabular-nums">
+                <tbody className="tabular-nums">
                     {runs.map(r => <tr key={r.run}>
                         <td className="text-left">{r.run}</td>
                         {cell(r.sounds, r.soundBytes)}
