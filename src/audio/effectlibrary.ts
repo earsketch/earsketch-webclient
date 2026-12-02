@@ -344,7 +344,7 @@ export class ChorusEffect extends MixableEffect {
         const lfo = new OscillatorNode(context)
         const lfoGain = new GainNode(context)
         // Only the first delay node (voice) is active initially.
-        const voiceGains = inputDelayGain.map((g, i) => makeParam(context, i === 0 ? 1 : 0, [g.gain]))
+        const voiceGains = inputDelayGain.map((g, i) => makeParam(context, i === 0 ? 1 : 0, [g.gain], this.sources))
         this.startSource(lfo)
         lfo.connect(lfoGain)
         for (let i = 0; i < ChorusEffect.MAX_VOICES; i++) {
