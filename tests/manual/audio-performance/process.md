@@ -639,3 +639,38 @@ Notes:
   `npx tsc --noEmit -p tsconfig.app.json`. The plain form missed a CHORUS bug (a direct `makeParam` call)
   that the per-effect destroy test caught; the app-project check catches it too.
 - Not yet tested on a Chromebook, and not tested with automation ramps that are mid-ramp when cleared.
+
+### Fix 2 follow-up: effect tails ring out at loop passes, re-runs and song end
+
+Requested: reverb/delay tails should keep ringing past the end of the song and across loop passes, instead of
+being cut. (Before the leak fix, only master-track tails rang on, and only because those graphs leaked. Other
+tracks' tails were always cut, by setting the mix gain to 0 at the boundary.)
+
+Measured tails to -60 dB (offline, 0.5 s noise burst): REVERB 0.8 s at the default, 1.7 s at max `REVERB_TIME`;
+DELAY 3.9 s at the defaults (300 ms, -5 dB), ~18 s at -1 dB feedback (and ~4 min with a 4 s delay);
+CHORUS, FLANGER, PHASER under 0.1 s.
+
+Change:
+- `Effect.tailTime()` estimates the tail from the largest parameter values set (parameter wrappers remember
+  their maximum). REVERB and DELAY match the measurements above; other effects return 0.1 s.
+- `clearAudioGraph(graph, delay, ringOut)`: with `ringOut`, clips stop but the graph stays connected until its
+  longest tail (capped at `MAX_TAIL_TIME` = 8 s) has died out, then it is released. A later cut stops a
+  ringing graph immediately; repeated calls are safe.
+- Player: ring out at each loop pass, on `refresh()` (re-run, mute, bypass) and at song end. Pause cuts
+  everything, including graphs still ringing (`cutRingingGraphs`). Seeking still cuts.
+- Debug panel: graphs ringing out count as needed.
+
+Verification (`leak_demo.py`, `TRACKS = 15`, master output tapped with an AnalyserNode):
+
+| Test | Result |
+|---|---|
+| Play once, loop off (song ends at ~1.25 s) | level decays -36 → -118 dB over ~1.1 s after the end; the graph is released at ~2.4 s |
+| Loop, 32 s | 3 graphs (playing, next pass, one ringing), 0 dropouts |
+| 8 re-runs while looping | 3 graphs, 0 dropouts |
+| Pause while looping | silent within 50 ms; 0 graphs, 0 ringing after 1 s |
+| `npm test`, `npm run test:scripts` | 80/80, 222/222 |
+
+Cost: at most `MAX_TAIL_TIME` seconds of extra graphs. With short loops and long DELAY tails, several previous
+passes can ring at once (e.g. a 1.2 s loop with an 8 s tail keeps ~7 graphs), so very heavy scripts may need a
+lower cap. The real fix is to reuse one effect graph across loop passes (fix-plan item 3), so tails ring with no
+extra graphs.

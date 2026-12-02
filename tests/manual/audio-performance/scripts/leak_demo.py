@@ -10,12 +10,13 @@ from earsketch import *
 #
 # Procedure: reload the page, run this script, turn Loop on, press Play, and start a stopwatch.
 # Watch the Debug panel:
-#   - "Effect graphs running" climbs by one per loop pass (the player only needs 2).
+#   - "Effect graphs running" climbs by one per loop pass (the player only needs 2-3).
 #   - "Audio" goes OK -> Crackling -> Silent. Benchmark = seconds from Play until Silent.
 #   - Pause: stays Silent until the leaked tails die out, then recovers on its own.
 # Measured on an Apple Silicon Mac, Chrome (Dec 2026), TRACKS = 15: first dropouts at 5 s, Silent at
 # 6 s (6 graphs), recovered 22 s after pausing. TRACKS = 8 never dropped out in 30 s (27 graphs).
-# Fixed: graphs stay at 2, Audio stays OK indefinitely, and Pause goes quiet right away.
+# Fixed: graphs stay at 2-3 (one previous pass rings out its reverb tail), Audio stays OK indefinitely,
+# and Pause goes quiet right away.
 #
 # No randomness (selectRandomFile ignores seed()), so every run is identical.
 # TRACKS sets how much each graph costs: 15 reverbs is ~20% of the audio budget on that Mac, so the
