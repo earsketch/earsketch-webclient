@@ -209,9 +209,7 @@ export const Debug = () => {
                     </Stat>
                     <Stat label={t("debug.effectGraphs")} value={String(s.liveGraphs)}
                         detail={t("debug.effectGraphsNeeded", { count: s.graphsNeeded })}
-                        level={s.liveGraphs > s.graphsNeeded ? "bad" : "ok"} help={t("debug.effectGraphsHelp")}>
-                        <Sparkline values={series("liveGraphs")} label={t("debug.effectGraphs")} />
-                    </Stat>
+                        level={s.liveGraphs > s.graphsNeeded ? "bad" : "ok"} help={t("debug.effectGraphsHelp")} />
                     <Stat label={t("debug.sliceCache")} value={`${fmt(s.clipCacheMB)} MB`}
                         detail={t("debug.sliceCacheEntries", { count: s.clipCacheEntries })}
                         level={s.clipCacheMB > 300 ? "bad" : s.clipCacheMB > 100 ? "warn" : "ok"} help={t("debug.sliceCacheHelp")} />
