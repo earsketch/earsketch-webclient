@@ -611,3 +611,31 @@ Listening files (scratchpad, not committed): the 4-sound mix through the live pa
   3. Give the mix headroom, e.g. a mix gain of 1/sqrt(N tracks) or a fixed -6 dB. Simpler, but it makes
      single-track scripts quieter, and stacked identical sounds still clip.
   4. Show a clip indicator or meter in the DAW so students can see why it sounds bad.
+
+## 2026-12-01: Fix 2, release effect graphs (branch `fix-effect-graph-leak`)
+
+Change (fix-plan item 2):
+- `Effect` keeps every source it starts (`makeParam`'s two `ConstantSourceNode`s per parameter, CHORUS's
+  voice-gain params, and the LFOs in CHORUS, FLANGER, PHASER, TREMOLO, RINGMOD) in `Effect.sources`.
+- `Effect.destroy()` (previously a no-op for every effect but PITCHSHIFT) fades the effect's output over 20 ms,
+  stops its sources at the end of the fade, then disconnects `input` and `out`. It's idempotent. PITCHSHIFT
+  frees its worklet in a `release()` hook after the fade.
+- `clearAudioGraph` also disconnects the track gains and the mix gain, and schedules on the graph's own context
+  (the renderer clears graphs built on an OfflineAudioContext).
+
+Verification (Apple Silicon Mac, Chrome, dev server :8891):
+
+| Test | Before | After |
+|---|---|---|
+| `leak_demo.py`, `TRACKS = 15`, loop + Play, 37 s | +1 graph per loop pass, Silent at 6 s | 2 graphs (3 for a moment during a fade), 0 dropouts |
+| Pause after that | stayed Silent ~20 s, graphs never released | 0 graphs after 1 s |
+| 10 re-runs while looping (every ~4 s) | +320-480 running sources per re-run | 2 graphs, 0 dropouts |
+| Each of the 16 effects: construct, `destroy()` twice | n/a | all sources ended (e.g. CHORUS 27/27, PHASER 13/13), PITCHSHIFT worklet freed |
+| Export (`renderBuffer` x2, `renderWav`) with CHORUS, PITCHSHIFT, PHASER, master REVERB | n/a | identical renders, no NaN, no errors |
+| `npm test`, `npm run test:scripts` | | 80/80, 222/222 pass |
+
+Notes:
+- `npx tsc --noEmit -p .` checks nothing (the root tsconfig only has project references). Use
+  `npx tsc --noEmit -p tsconfig.app.json`. The plain form missed a CHORUS bug (a direct `makeParam` call)
+  that the per-effect destroy test caught; the app-project check catches it too.
+- Not yet tested on a Chromebook, and not tested with automation ramps that are mid-ramp when cleared.
