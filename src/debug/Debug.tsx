@@ -13,6 +13,7 @@ import context from "../audio/context"
 import * as player from "../audio/player"
 import * as audioLibrary from "../app/audiolibrary"
 import { getClipCacheStats } from "../app/postRun"
+import { getRingingGraphCount } from "../audio/common"
 import { Track } from "../types/common"
 import { getBuffers, getCreated, getLastMeasure, getLiveEffectGraphs, getLongTasks, getRunning } from "./debugStats"
 import { getRunCaches } from "./runCaches"
@@ -68,8 +69,9 @@ function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
         underrunsPerSec: stats ? (stats.underrunEvents - prev.underruns) / seconds : null,
         underrunFraction: stats ? (stats.underrunDuration - prev.underrunDuration) / seconds : null,
         liveGraphs: getLiveEffectGraphs(),
-        // The player holds one graph per play (two while looping: current pass + next pass).
-        graphsNeeded: playerEffects === 0 || dawTracks.length === 0 ? 0 : Math.round(playerTracks.length / dawTracks.length),
+        // The player holds one graph per play (two while looping: current pass + next pass), plus previous
+        // graphs whose effect tails are still ringing out (at most MAX_TAIL_TIME seconds each).
+        graphsNeeded: (playerEffects === 0 || dawTracks.length === 0 ? 0 : Math.round(playerTracks.length / dawTracks.length)) + getRingingGraphCount(),
         clipCacheMB: clipCache.bytes / MB,
         clipCacheEntries: clipCache.entries,
         busyPct: longTasks.busyFraction * 100,
