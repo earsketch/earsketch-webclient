@@ -18,6 +18,8 @@ interface WrappedAudioParam {
     linearRampToValueAtTime(value: number, time: number): void
     setBypass(bypass: boolean): void
     getBypass(): boolean
+    // Largest value this parameter takes (its default or any automation point), for estimating tails.
+    getMaxValue(): number
 }
 
 // Started sources are added to `sources` so the owning effect can stop them in `destroy()`.
@@ -34,11 +36,14 @@ function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (Au
     bypass.start()
     automation.start()
     sources.push(bypass, automation)
+    let maxValue = defaultValue
     return {
         setValueAtTime(value: number, time: number) {
+            maxValue = Math.max(maxValue, value)
             automation.offset.setValueAtTime(value - bypass.offset.value, time)
         },
         linearRampToValueAtTime(value: number, time: number) {
+            maxValue = Math.max(maxValue, value)
             automation.offset.linearRampToValueAtTime(value - bypass.offset.value, time)
         },
         setBypass(bypass: boolean) {
@@ -47,8 +52,15 @@ function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (Au
         getBypass() {
             return automationGate.gain.value === 0
         },
+        getMaxValue() {
+            return maxValue
+        },
     }
 }
+
+// Seconds for a feedback loop with the given loop time and gain to decay by 60 dB.
+const decayTime = (loopSeconds: number, feedback: number) =>
+    feedback <= 0 ? 0 : loopSeconds * Math.log(0.001) / Math.log(Math.min(feedback, 0.999))
 
 export class Effect {
     static DEFAULT_PARAM = ""
@@ -88,6 +100,12 @@ export class Effect {
     protected startSource(source: AudioScheduledSourceNode) {
         source.start()
         this.sources.push(source)
+    }
+
+    // Seconds the effect keeps ringing after its input goes silent (to -60 dB). Most effects have
+    // practically no tail; REVERB and DELAY override this. Callers cap it (see clearAudioGraph).
+    tailTime() {
+        return 0.1
     }
 
     // Fade-out before an effect is released, so cutting a ringing tail (e.g. a reverb on the mix track) doesn't click.
@@ -197,6 +215,12 @@ export class DelayEffect extends MixableEffect {
 
         this.setupParam("DELAY_TIME", delay.delayTime)
         this.setupParam("DELAY_FEEDBACK", feedback.gain)
+    }
+
+    // Matches a measured 3.9 s at the defaults (300 ms, -5 dB).
+    override tailTime() {
+        const time = this.parameters.DELAY_TIME.getMaxValue()
+        return time + decayTime(time, this.parameters.DELAY_FEEDBACK.getMaxValue())
     }
 }
 
@@ -374,6 +398,9 @@ export class ChorusEffect extends MixableEffect {
             },
             getBypass() {
                 return voiceGains[0].getBypass()
+            },
+            getMaxValue() {
+                return ChorusEffect.MAX_VOICES
             },
         }
         this.setupParam("CHORUS_RATE", lfo.frequency)
@@ -608,6 +635,12 @@ export class ReverbEffect extends MixableEffect {
 
         this.setupParam("REVERB_TIME", ...reverb.combFilters.map((f: any) => f.resonance))
         this.setupParam("REVERB_DAMPFREQ", ...reverb.combFilters.map((f: any) => f.dampening))
+    }
+
+    // REVERB_TIME sets the comb filter feedback. The 55 ms loop time is fitted to measured tails (0.8 s at the
+    // default, 1.7 s at the maximum) with some margin: it gives 1.1 s and 1.7 s.
+    override tailTime() {
+        return decayTime(0.055, this.parameters.REVERB_TIME.getMaxValue())
     }
 }
 
