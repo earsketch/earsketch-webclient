@@ -4,9 +4,20 @@ import { SoundEntity, SoundType } from "common"
 import esconsole from "../esconsole"
 import { getAuth } from "../request"
 
-const STATIC_AUDIO_URL_DOMAIN = URL_DOMAIN === "https://api.ersktch.gatech.edu/EarSketchWS"
-    ? "https://earsketch.gatech.edu/backend-static"
-    : "https://earsketch-test.ersktch.gatech.edu/backend-static"
+// Production API hosts. Their static audio is served from the production CloudFront distribution;
+// every other API host (dev, local, test) uses the test distribution.
+const PRODUCTION_API_DOMAINS = [
+    "https://api-gw.ersktch.gatech.edu/EarSketchWS", // API Gateway (#865)
+    "https://api.ersktch.gatech.edu/EarSketchWS", // legacy load balancer
+]
+
+export function getStaticAudioUrlDomain(apiDomain: string) {
+    return PRODUCTION_API_DOMAINS.includes(apiDomain)
+        ? "https://earsketch.gatech.edu/backend-static"
+        : "https://earsketch-test.ersktch.gatech.edu/backend-static"
+}
+
+const STATIC_AUDIO_URL_DOMAIN = getStaticAudioUrlDomain(URL_DOMAIN)
 
 export type Sound = SoundEntity & { buffer: AudioBuffer }
 
