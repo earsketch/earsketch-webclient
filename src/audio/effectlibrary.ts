@@ -49,7 +49,7 @@ export class ScheduledParam implements WrappedAudioParam {
 
     // `beforeFirstEvent` runs when the parameter is first automated (to add targets lazily).
     constructor(private context: BaseAudioContext, readonly defaultValue: number,
-        targets: (AudioParam | ParamTarget)[], private beforeFirstEvent?: () => void) {
+        targets: (AudioParam | ParamTarget)[] = [], public beforeFirstEvent?: () => void) {
         for (const target of targets) this.addTarget(target)
     }
 
@@ -61,6 +61,12 @@ export class ScheduledParam implements WrappedAudioParam {
         if (!this.bypassed) {
             for (const event of this.events) this.apply(t, event)
         }
+    }
+
+    /** Stop writing to `param` (cancels the automation scheduled on it; its value is left to the caller). */
+    removeTarget(param: AudioParam) {
+        param.cancelScheduledValues(0)
+        this.targets = this.targets.filter(t => t.param !== param)
     }
 
     setValueAtTime(value: number, time: number) {
@@ -142,30 +148,50 @@ export class Effect {
     static PARAMETERS: { [key: string]: ParamInfo } = { BYPASS: { default: 0.0, min: 0.0, max: 1.0 } }
     readonly parameters: { [key: string]: WrappedAudioParam } = {}
     context: BaseAudioContext
-    input: AudioNode
+    input: GainNode
+    // Subclasses connect their internal nodes to `output`.
     output: AudioNode
-    private bypass: GainNode
-    private bypassDry: GainNode
-    private out: GainNode
+    // The effect's own output: its gain is the wet side of the BYPASS parameter (1 - BYPASS).
+    protected wet: GainNode
+    // The dry side of BYPASS (input * BYPASS). Only created once BYPASS is automated; until then it would be 0.
+    private bypassDry?: GainNode
+    // Where `connect` sent the effect's output.
+    private destinations: AudioNode[] = []
+    // Whole effect bypassed in the DAW (see updateBypass).
+    private bypassed = false
+    // Crossfader for live bypass toggles; created on the first one.
+    private fader?: { wet: GainNode, dry: GainNode }
     // This information is needed to determine when all automations are bypassed (to bypass the effect itself).
     automations: Set<string> = new Set()
 
-    constructor(context: BaseAudioContext) {
+    // `inputIsOutput`: the effect is a single gain node, used as both input and output (VOLUME).
+    constructor(context: BaseAudioContext, inputIsOutput = false) {
         this.context = context
-        this.input = new GainNode(context) // Subclasses connect this to their internal nodes...
-        this.out = new GainNode(context)
-        this.bypass = new GainNode(context)
-        this.bypassDry = new GainNode(context, { gain: 1 })
-        this.input.connect(this.bypassDry)
-        this.bypassDry.connect(this.out)
-        this.bypass.connect(this.out)
-        this.output = this.bypass // ...and they connect their internal nodes to this.
-
-        // dry = BYPASS, wet = 1 - BYPASS
-        this.setupParam("BYPASS", this.bypassDry.gain, { param: this.bypass.gain, scale: -1, offset: 1 })
+        this.input = new GainNode(context)
+        this.wet = inputIsOutput ? this.input : new GainNode(context)
+        this.output = this.wet
+        const bypass = this.setupParam("BYPASS")
+        bypass.beforeFirstEvent = () => this.automateBypass(bypass)
     }
 
-    connect(target: AudioNode) { this.out.connect(target) }
+    // BYPASS is automated: crossfade the effect (wet = 1 - BYPASS) with its input (dry = BYPASS).
+    protected automateBypass(bypass: ScheduledParam) {
+        bypass.addTarget({ param: this.wet.gain, scale: -1, offset: 1 })
+        this.bypassDry = new GainNode(this.context)
+        bypass.addTarget(this.bypassDry.gain)
+        this.input.connect(this.bypassDry)
+        // Send it wherever the effect's output goes.
+        if (this.fader) {
+            this.bypassDry.connect(this.fader.wet)
+        } else if (!this.bypassed) {
+            for (const destination of this.destinations) this.bypassDry.connect(destination)
+        }
+    }
+
+    connect(target: AudioNode) {
+        this.destinations.push(target)
+        for (const node of this.outputNodes()) node.connect(target)
+    }
 
     destroy() {}
 
@@ -186,9 +212,8 @@ export class Effect {
         return param
     }
 
-    // The nodes carrying the effect's output, and where they go.
-    private tails() { return [this.bypass, this.bypassDry] }
-    private destinations() { return [this.out] }
+    // The nodes carrying the effect's output.
+    private tails() { return this.bypassDry ? [this.wet, this.bypassDry] : [this.wet] }
 
     // Nodes connected to the destinations in the current state.
     private outputNodes(): AudioNode[] {
@@ -229,12 +254,9 @@ export class Effect {
         }
     }
 
-    private bypassed = false
-    private fader?: { wet: GainNode, dry: GainNode }
-
     // Replace the connections from `before` to the destinations with the current state's output nodes.
     private reconnect(before: AudioNode[]) {
-        for (const destination of this.destinations()) {
+        for (const destination of this.destinations) {
             for (const node of before) node.disconnect(destination)
             for (const node of this.outputNodes()) node.connect(destination)
         }
@@ -247,28 +269,48 @@ class MixableEffect extends Effect {
     constructor(context: BaseAudioContext) {
         super(context)
         const wetLevel = new GainNode(context)
-        const dryLevel = new GainNode(context, { gain: 1 })
-        this.input.connect(dryLevel)
-        dryLevel.connect(this.output)
         wetLevel.connect(this.output)
         this.output = wetLevel // for subclasses
 
-        // wet = MIX, dry = 1 - MIX
-        this.setupParam("MIX", wetLevel.gain, { param: dryLevel.gain, scale: -1, offset: 1 })
+        // wet = MIX, dry = 1 - MIX. At MIX = 1 (most effects' default) there is no dry signal, so the dry gain is
+        // only created if MIX is automated or defaults to something else.
+        const mix = this.setupParam("MIX", wetLevel.gain)
+        const addDry = () => {
+            const dryLevel = new GainNode(context)
+            this.input.connect(dryLevel)
+            dryLevel.connect(this.wet)
+            mix.addTarget({ param: dryLevel.gain, scale: -1, offset: 1 })
+        }
+        if (mix.defaultValue === 1) {
+            mix.beforeFirstEvent = addDry
+        } else {
+            addDry()
+        }
     }
 }
 
 export class VolumeEffect extends Effect {
     static override DEFAULT_PARAM = "GAIN"
     static override PARAMETERS = { GAIN: { default: 0.0, min: -60, max: 12, scale: dbToFloat }, ...super.PARAMETERS }
+    private gain: ScheduledParam
 
+    // A single gain node, unless BYPASS is automated.
     constructor(context: BaseAudioContext) {
-        super(context)
-        const volume = context.createGain()
-        this.input.connect(volume)
-        volume.connect(this.output)
+        super(context, true)
+        this.gain = this.setupParam("GAIN", this.input.gain)
+    }
 
-        this.setupParam("GAIN", volume.gain)
+    protected override automateBypass(bypass: ScheduledParam) {
+        // BYPASS needs the signal before the volume: split into input -> volume -> wet.
+        const volume = new GainNode(this.context)
+        this.gain.removeTarget(this.input.gain)
+        this.input.gain.value = 1
+        this.gain.addTarget(volume.gain)
+        this.wet = new GainNode(this.context)
+        this.input.connect(volume).connect(this.wet)
+        this.output = this.wet
+        // Called while the graph is built, before anything is connected to the effect's output.
+        super.automateBypass(bypass)
     }
 }
 

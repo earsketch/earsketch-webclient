@@ -781,3 +781,56 @@ sines without noise, so a sample-to-sample jump means a click) with and without 
 - The faded renders differ from the reference beyond the fade window for effects with memory (DELAY, REVERB,
   CHORUS, FLANGER, RINGMOD feedback, and PITCHSHIFT, whose phase vocoder carries the difference forever), as
   expected.
+
+In the app (:8894, `livetest.py`: track 1 VOLUME ramp + FILTER ramp, track 2 REVERB + VOLUME), playing, clicking every
+DAW bypass button on and off and muting/unmuting tracks while ramps run: levels change as expected (measured with an
+AnalyserNode on the player's output), no console errors, 0 underruns. (Pitfall: after Vite HMR the app imports
+`player.ts?t=...`, so a console `import('/src/audio/player.ts')` gets a second, idle copy. Import the URL listed in
+`performance.getEntriesByType('resource')` instead.) Unrelated bug noticed: the track mute button's aria-label uses
+the missing key `daw.tooltip.unmute` (the `title` is fine).
+
+## 2026-12-03: Effect cost step 4: stage 3, slim wrappers
+
+`Effect` base, before: input, `bypassDry`, `bypass` (wet), `out`, plus the BYPASS parameter (and, before stage 2, an
+inverter and 3 parameter nodes). Now:
+
+- `input` and `wet` (the subclasses' `output`), and nothing else. `wet.gain` = 1 - BYPASS. The dry side of BYPASS
+  (`bypassDry`) is created only when BYPASS is automated; at its default (0) it contributed exactly 0.
+- No `out` summing node: `connect()` records its destinations and connects the output nodes straight to them.
+  Whole-effect bypass reconnects the input to the destinations (or crossfades, live; step 3).
+- `MixableEffect`: wet and dry gains set from the MIX parameter (dry = 1 - MIX, no inverter). At MIX = 1, the default
+  for every mixable effect except DELAY and DISTORTION, the dry gain is created only if MIX is automated.
+- VOLUME is one gain node (input = output, gain = GAIN). If BYPASS is automated it splits into input -> volume ->
+  wet (+ dry), moving GAIN's schedule to the new node, because BYPASS needs the signal before the volume.
+- PAN: kept the gain/merger pan, not a `StereoPannerNode`: today's pan is linear on a mono downmix
+  (left = 0.5(L+R)/2... i.e. each side gets (L+R)/2 x (0.5 -/+ 0.5x)), StereoPanner is equal-power and keeps the
+  channels, so it would change the sound.
+
+Harness (all 324 cases; ignoring the 10 ms fade cases, which differ by design): unchanged from stage 2, every effect
+at float rounding or within the reference's own noise floor, except COMPRESSOR's ratio difference (step 2b).
+Worst per effect: VOLUME 6.0e-8, DELAY 8.9e-8, FILTER 6.6e-7, PAN 6.0e-8, BANDPASS 1.3e-7, EQ3BAND 1.2e-7,
+TREMOLO 8.6e-7, DISTORTION 6.0e-8, PITCHSHIFT 7.5e-8, RINGMOD 1.6e-5, WAH 6.0e-8, REVERB 2.4e-7, PHASER 2.3e-5
+(floor 2.0e-5), CHORUS 7.7e-3 (floor 7.6e-3), FLANGER 2.4e-3 (floor 2.3e-3), COMPRESSOR 8.9e-3.
+
+Bench (`bench/results-2026-12-03-stage3.json`), ms/s per copy, and nodes per copy:
+
+| Effect | before | stage 2 | stage 3 | saved | nodes |
+|---|---|---|---|---|---|
+| PITCHSHIFT | 19.02 | 17.68 | 17.50 | 8% | 18 -> 4 |
+| REVERB | 13.34 | 9.16 | 8.88 | 33% | 57 -> 40 |
+| PHASER | 9.86 | 7.85 | 7.53 | 24% | 34 -> 11 |
+| CHORUS | 8.08 | 4.07 | 3.72 | 54% | 65 -> 21 |
+| EQ3BAND | 4.25 | 2.30 | 1.96 | 54% | 35 -> 6 |
+| FLANGER | 2.89 | 1.46 | 1.11 | 62% | 27 -> 7 |
+| RINGMOD | 2.57 | 1.06 | 0.72 | 72% | 25 -> 8 |
+| TREMOLO | 2.52 | 1.18 | 0.84 | 67% | 25 -> 8 |
+| COMPRESSOR | 2.43 | 1.87 | 1.69 | 31% | 15 -> 3 |
+| BANDPASS | 2.24 | 1.10 | 0.77 | 66% | 24 -> 4 |
+| FILTER | 2.14 | 1.09 | 0.78 | 63% | 21 -> 4 |
+| WAH | 2.04 | 1.11 | 0.77 | 62% | 18 -> 4 |
+| DELAY | 1.80 | 0.89 | 0.68 | 62% | 22 -> 6 |
+| DISTORTION | 1.38 | 0.82 | 0.63 | 54% | 17 -> 7 |
+| PAN | 1.11 | 0.55 | 0.36 | 68% | 16 -> 5 |
+| VOLUME | 0.78 | 0.38 | 0.06 | 92% | 12 -> 1 |
+
+Live bypass and mute re-checked in the app after this change (same procedure as step 3): working, no errors, 0 underruns.
