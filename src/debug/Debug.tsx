@@ -12,7 +12,7 @@ import store from "../reducers"
 import context from "../audio/context"
 import * as player from "../audio/player"
 import * as audioLibrary from "../app/audiolibrary"
-import { getClipCacheStats } from "../app/postRun"
+import * as audioCache from "../app/audioCache"
 import { Track } from "../types/common"
 import { getBuffers, getCreated, getLastMeasure, getLiveEffectGraphs, getLongTasks, getRunning } from "./debugStats"
 import { getRunCaches } from "./runCaches"
@@ -56,7 +56,7 @@ function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
     const seconds = Math.max((now - prev.time) / 1000, 0.001)
     const stats = getPlaybackStats()
     const running = getRunning()
-    const clipCache = getClipCacheStats()
+    const clipCache = audioCache.stats()
     const playerTracks = player.getProjectTracks().map(([, track]) => track)
     const playerEffects = playerTracks.reduce((n, track) => n + Object.keys(track.effects).length, 0)
     const dawTracks: Track[] = store.getState().daw.tracks

@@ -1,7 +1,7 @@
 // Snapshots of the audio caches after each run, for the Debug panel.
 // runner.run records an "es:postRun" performance measure when a run finishes; each one triggers a snapshot.
 import * as audioLibrary from "../app/audiolibrary"
-import { getClipCacheStats } from "../app/postRun"
+import * as audioCache from "../app/audioCache"
 
 export interface RunCaches {
     run: number
@@ -11,7 +11,7 @@ export interface RunCaches {
     // createAudioSlice / createAudioStretch results, also stored in audioLibrary.cache.sounds.
     transformed: number
     transformedBytes: number
-    // Sliced and time-stretched clips (clipCache in postRun.ts).
+    // Sliced and time-stretched clips (src/app/audioCache.ts).
     clips: number
     clipBytes: number
 }
@@ -45,7 +45,7 @@ async function snapshot() {
             soundBytes += bytesOf(buffer)
         }
     }
-    const clipCache = getClipCacheStats()
+    const clipCache = audioCache.stats()
     history.push({ run, sounds, soundBytes, transformed, transformedBytes, clips: clipCache.entries, clipBytes: clipCache.bytes })
     if (history.length > MAX_RUNS) history.shift()
 }

@@ -6,6 +6,7 @@ import i18n from "i18next"
 import Sk from "skulpt"
 
 import { NodeVisitor } from "./ast"
+import * as audioCache from "./audioCache"
 import * as audioLibrary from "./audiolibrary"
 import * as javascriptAPI from "../api/earsketch.js"
 import * as pythonAPI from "../api/earsketch.py"
@@ -38,7 +39,13 @@ export async function run(language: Language, code: string) {
     const result = await (language === "python" ? runPython : runJavaScript)(code)
     window.performance.mark("es:run:executed")
     esconsole("Performing post-execution steps.", ["debug", "runner"])
-    await postRun(result)
+    // One run of the audio cache is one top-level postRun. (analyzeTrack also calls postRun, during execution.)
+    audioCache.startRun()
+    try {
+        await postRun(result)
+    } finally {
+        audioCache.endRun()
+    }
     esconsole("Post-execution steps finished. Return result.", ["debug", "runner"])
     window.performance.mark("es:run:end")
     window.performance.clearMeasures("es:execute")
