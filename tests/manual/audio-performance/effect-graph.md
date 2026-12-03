@@ -954,3 +954,62 @@ response length, and a worklet runs DSP in JavaScript. Benchmark both against st
 | 2. plain values | ~52 | **0** | **0** (unautomated) | 1 | same |
 | 3. slim wrappers | ~43 | 0 | 0 | 1 | same |
 | 4. new reverb DSP | ~7 | 0 | 0 | 1 | changes |
+
+### Measured (2026-12-03, branch `fix-effect-cost`)
+
+Stages 2 and 3 are implemented (stage 1 is the separate leak fix). Details and every step: `process.md`, "Effect cost"
+sections of 2026-12-03. As built:
+
+- **Stage 2:** `ScheduledParam` (`effectlibrary.ts`) writes each parameter to its AudioParams (`.value` when
+  unautomated; the script's steps and ramps scheduled directly when automated). DAW bypass cancels the schedule and
+  sets the default; un-bypass re-applies it from the current time. Live toggles ramp over 10 ms.
+- **Stage 3:** the base wrapper is `input` + `wet` (gain 1 - BYPASS); the BYPASS dry gain exists only if BYPASS is
+  automated; no `out` node (`connect()` remembers destinations); MIX's dry gain exists only if MIX is automated or
+  defaults below 1; VOLUME is one gain node. Whole-effect bypass reconnects (or crossfades, live). PAN keeps its
+  gain/merger pan: a `StereoPannerNode` uses a different (equal-power) pan law.
+- Only BANDPASS can still start a `ConstantSourceNode` (both of its Q parameters automated). LFO effects keep their
+  one oscillator.
+
+Sound: an offline render comparison (`bench/render-compare.html`, 260 cases plus live-toggle variants, against a
+frozen copy of the original code) matches to float rounding or within the original's own run-to-run noise, except
+COMPRESSOR (-49 to -62 dB): Chrome's compressor used the ratio's intrinsic value (0) for part of its curve when the
+ratio arrived as a signal, so the old COMPRESSOR was slightly off from its nominal ratio.
+
+Per effect (`bench/effect-bench.html`, ms of render time per second of audio, one copy; nodes per copy):
+
+| Effect | stage 0 | stage 2 | stage 3 | nodes 0 -> 3 |
+|---|---|---|---|---|
+| PITCHSHIFT | 19.02 | 17.68 | 17.50 | 18 -> 4 |
+| REVERB | 13.34 | 9.16 | 8.88 | 57 -> 40 |
+| PHASER | 9.86 | 7.85 | 7.53 | 34 -> 11 |
+| CHORUS | 8.08 | 4.07 | 3.72 | 65 -> 21 |
+| EQ3BAND | 4.25 | 2.30 | 1.96 | 35 -> 6 |
+| FLANGER | 2.89 | 1.46 | 1.11 | 27 -> 7 |
+| RINGMOD | 2.57 | 1.06 | 0.72 | 25 -> 8 |
+| TREMOLO | 2.52 | 1.18 | 0.84 | 25 -> 8 |
+| COMPRESSOR | 2.43 | 1.87 | 1.69 | 15 -> 3 |
+| BANDPASS | 2.24 | 1.10 | 0.77 | 24 -> 4 |
+| FILTER | 2.14 | 1.09 | 0.78 | 21 -> 4 |
+| WAH | 2.04 | 1.11 | 0.77 | 18 -> 4 |
+| DELAY | 1.80 | 0.89 | 0.68 | 22 -> 6 |
+| DISTORTION | 1.38 | 0.82 | 0.63 | 17 -> 7 |
+| PAN | 1.11 | 0.55 | 0.36 | 16 -> 5 |
+| VOLUME | 0.78 | 0.38 | 0.06 | 12 -> 1 |
+
+The `leak_demo.py` track (VOLUME + REVERB + track gain), predicted vs measured:
+
+| | Stage 0 | Stage 3 predicted | Stage 3 measured |
+|---|---|---|---|
+| Nodes | ~70 | ~43 | 42 (1 + 40 + 1) |
+| Always-running sources | 12 | 0 | 0 |
+| Audio-rate parameters (unautomated) | 23 | 0 | 0 |
+| Cost, ms/s | 14.1 | ~9 (from experiment 7) | 8.9 (-37%) |
+
+Real time (`stress.py`, REVERB on every track, single play): clean up to ~50 tracks before, ~55 after; first
+fully silent at 60 before, 70-80 after.
+
+Stage 4 (not implemented; prototypes in `bench/stage4-bench.html`): k-rate LFO parameters save 46% of PHASER
+(likely inaudible), 16% of CHORUS and 12% of FLANGER (risk of zipper noise); a `ConvolverNode` reproduces REVERB at
+its default settings to -61.5 dB but costs 1.7x more offline with a 1 s response (real-time cost with Chrome's
+background convolution thread untested); PITCHSHIFT costs 55% of full price even with silent input (worklet call
+overhead), so merging worklet nodes would matter as much as cheaper DSP. See `process.md`.

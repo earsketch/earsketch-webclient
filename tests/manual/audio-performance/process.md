@@ -920,5 +920,5 @@ Notes from `lib/pitchshift/worklet-post.js` and `dsp.c`:
   (several channels per node) would amortize the call overhead. A smaller FFT (512) or hop (256, 4x overlap) would
   roughly halve the DSP part but changes the sound (worse low-frequency resolution / more phasiness).
 - Bug noticed: `process()` drops shifters with `this.shifters.pop()` when the input's channel count shrinks (e.g. an
-  input becoming silent or disconnected) without calling `destroy()`, so the WASM `malloc`'d state (~10 KB each)
+  input becoming silent or disconnected) without calling `destroy()`, so the WASM `malloc`'d state (~12 KB each)
   leaks every time. Not fixed here.
