@@ -164,9 +164,9 @@ const rawDoc: { [key: string]: Item[] } = {
     }],
     importImage: [{
         parameters: {
-            url: "string",
-            nrows: "integer",
-            ncols: "integer",
+            image: "imageDataset",
+            nRows: "integer",
+            nCols: "integer",
             includeRGB: {
                 type: "booleanOptional",
                 default: "False",
@@ -176,7 +176,7 @@ const rawDoc: { [key: string]: Item[] } = {
     }],
     importFile: [{
         parameters: {
-            url: "string",
+            file: "fileDataset",
         },
         returns: "string",
     }],

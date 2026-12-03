@@ -1,0 +1,7 @@
+{
+    "title": "Night Wobble Cha-Cha",
+    "tempo": 120,
+    "key": "G major",
+    "sounds": ["RD_FUTURE_DUBSTEP_BASSWOBBLE_1", "BOYKINZ_NIGHT_VOX_DIP_DIP", "IRCA_CHA_CHA_2_DRUMBEAT"],
+    "rhy": "0--0--0-"
+}

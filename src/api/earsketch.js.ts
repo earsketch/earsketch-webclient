@@ -2,6 +2,7 @@
 import Interpreter from "js-interpreter"
 import * as passthrough from "./passthrough"
 import { APIConfig, API_FUNCTIONS, ANALYSIS_NAMES, EFFECT_NAMES } from "./api"
+import { DATASET_NAMES } from "./datasets"
 import { DAWData } from "common"
 
 const ES_PASSTHROUGH = passthrough as { [key: string]: Function }
@@ -28,7 +29,7 @@ export function setup(interpreter: any, scope: any) {
     // Alias of readInput. TODO: Can we get rid of this? It's not in the API documentation, curriculum, or Python API.
     interpreter.setProperty(scope, "prompt", interpreter.getProperty(scope, "readInput"))
 
-    for (const constant of EFFECT_NAMES.concat(ANALYSIS_NAMES)) {
+    for (const constant of EFFECT_NAMES.concat(ANALYSIS_NAMES, DATASET_NAMES)) {
         interpreter.setProperty(scope, constant, constant)
     }
 
