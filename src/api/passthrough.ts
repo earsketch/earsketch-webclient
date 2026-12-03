@@ -524,17 +524,17 @@ export function gauss(_result: DAWData, mean: number, stddev: number) {
 }
 
 // Import an image as number data.
-export function importImage(_result: DAWData, url: string, nrows: number, ncols: number, includeRGB: undefined | boolean) {
+export function importImage(_result: DAWData, url: string, nRows: number, nCols: number, includeRGB: undefined | boolean) {
     const args = [...arguments].slice(1)
     esconsole("Calling importImage with parameters" + args.join(", "), ["debug", "PT"])
 
     checkArgCount("importImage", args, 3, 4)
 
     checkType("url", "string", url)
-    checkType("nrows", "int", nrows)
-    checkType("ncols", "int", ncols)
-    checkRange("nrows", nrows, { min: 1 })
-    checkRange("ncols", ncols, { min: 1 })
+    checkType("nRows", "int", nRows)
+    checkType("nCols", "int", nCols)
+    checkRange("nRows", nRows, { min: 1 })
+    checkRange("nCols", nCols, { min: 1 })
 
     if (includeRGB !== undefined) {
         checkType("color", "boolean", includeRGB)
@@ -542,8 +542,8 @@ export function importImage(_result: DAWData, url: string, nrows: number, ncols:
         includeRGB = false
     }
 
-    // NOTE: For compatibility with the old server endpoint, nrows is passed as the width and ncols as the height.
-    return stringifyImage(url, nrows, ncols, includeRGB).then(response => {
+    // NOTE: For compatibility with the old server endpoint, nRows is passed as the width and nCols as the height.
+    return stringifyImage(url, nRows, nCols, includeRGB).then(response => {
         esconsole("Image data received: " + JSON.stringify(response), "PT")
         return response
     }).catch(err => {

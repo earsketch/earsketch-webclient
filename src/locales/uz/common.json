@@ -714,10 +714,10 @@
         "url": {
           "description": "Tasvir joylashgan URL manzili"
         },
-        "nrows": {
+        "nRows": {
           "description": "Qaytariladigan piksel ma'lumotlari qatorlari soni (tasvir shu qatorlar soniga mos keladigan tarzda o'lchanadi)"
         },
-        "ncols": {
+        "nCols": {
           "description": "Qaytariladigan piksel ma'lumotlarining ustunlar soni (Tasvir ushbu ustunlar soniga mos keladigan tarzda o'lchanadi)"
         },
         "includeRGB": {

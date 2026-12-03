@@ -165,8 +165,8 @@ const rawDoc: { [key: string]: Item[] } = {
     importImage: [{
         parameters: {
             url: "string",
-            nrows: "integer",
-            ncols: "integer",
+            nRows: "integer",
+            nCols: "integer",
             includeRGB: {
                 type: "booleanOptional",
                 default: "False",

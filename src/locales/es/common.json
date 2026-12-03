@@ -714,10 +714,10 @@
         "url": {
           "description": "La URL en que se ubica la imagen"
         },
-        "nrows": {
+        "nRows": {
           "description": "El número de filas de datos de píxeles para devolver (la imagen será adaptada para coincidir con este número de filas)"
         },
-        "ncols": {
+        "nCols": {
           "description": "El número de columnas de datos de píxeles para devolver (la imagen será adaptada para coincidir con este número de columnas)"
         },
         "includeRGB": {

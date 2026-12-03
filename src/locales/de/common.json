@@ -714,10 +714,10 @@
         "url": {
           "description": "URL, unter der sich das Bild befindet."
         },
-        "nrows": {
+        "nRows": {
           "description": "Anzahl der Zeilen mit Pixeldaten, die zurückgegeben werden sollen (das Bild wird entsprechend dieser Anzahl von Zeilen skaliert)."
         },
-        "ncols": {
+        "nCols": {
           "description": "Anzahl der Spalten mit Pixeldaten, die zurückgegeben werden sollen (das Bild wird entsprechend dieser Anzahl von Spalten skaliert)."
         },
         "includeRGB": {

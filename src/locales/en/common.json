@@ -951,10 +951,10 @@
         "url": {
           "description": "The URL at which the image is located.<br><br>Note: Your browser downloads the file directly, and many websites block this. If it won't load, try an image from a website with permissive CORS headers."
         },
-        "nrows": {
+        "nRows": {
           "description": "The number of rows of pixel data to return (the image will be scaled to match this number of rows)"
         },
-        "ncols": {
+        "nCols": {
           "description": "The number of columns of pixel data to return (the image will be scaled to match this number of columns)"
         },
         "includeRGB": {

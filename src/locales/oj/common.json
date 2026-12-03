@@ -714,10 +714,10 @@
         "url": {
           "description": "The URL at which the image is located"
         },
-        "nrows": {
+        "nRows": {
           "description": "Endasinging gaa - gakakinaagwakin ekosingin(Ge - onji - bagakinaagwakin)"
         },
-        "ncols": {
+        "nCols": {
           "description": "Endasinging gaa - gakakinaagwakin ekosingin(Ge - onji - bagakinaagwakin)"
         },
         "includeRGB": {

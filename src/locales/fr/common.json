@@ -714,10 +714,10 @@
         "url": {
           "description": "L'URL où se trouve l'image"
         },
-        "nrows": {
+        "nRows": {
           "description": "Le nombre de lignes de données de pixels à renvoyer (l'image sera redimensionnée pour correspondre à ce nombre de lignes)"
         },
-        "ncols": {
+        "nCols": {
           "description": "Le nombre de colonnes de données de pixels à renvoyer (l'image sera redimensionnée pour correspondre à ce nombre de colonnes)"
         },
         "includeRGB": {
