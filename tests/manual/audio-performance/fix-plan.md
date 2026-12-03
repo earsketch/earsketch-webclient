@@ -6,7 +6,7 @@ Detailed plans: `plan-clip-cache.md` (1), `plan-loop-graph.md` (3), `plan-daw-re
 
 | # | Issue | Fix | Evidence |
 |---|---|---|---|
-| 1 | Slice cache never shrinks (~1.15 GB per run with random slices; out-of-memory risk) | Bound `clipCache` in `src/app/postRun.ts` (LRU by bytes) or clear entries not used by the current run. Check transformed sounds in `audiolibrary.cache.sounds` too. | Exp 3, 8; `scripts/slice_crash.py` |
+| 1 | **DONE** (branch `fix-clip-cache`, process.md 2026-12-03). Slice cache never shrinks (~1.15 GB per run with random slices; out-of-memory risk) | `src/app/audioCache.ts`: evict entries unused for 3 runs, plus a byte budget from `navigator.deviceMemory` (LRU, never the current run's entries), shared with decoded and transformed sounds. `slice_crash.py` now levels off at the budget (769 MB at 2 GB, 3.08 GB at 32 GB). | Exp 3, 8; `scripts/slice_crash.py` |
 | 2 | Effect graphs leak on stop/re-run | In `clearAudioGraph`, disconnect every effect node and stop its `ConstantSourceNode`s/LFOs (give `Effect.destroy()` a real body). | Exp 1, 6; `scripts/leak_demo.py` |
 | 3 | Loop mode keeps two full graphs live | In `player.ts`, build `upcomingProjectGraph` shortly before the loop point instead of at the start of each pass. | Exp 4 |
 | 4 | DAW re-renders every clip every frame | Move `playPosition` out of `DAW` root state (subscribe in `Header`/playhead only) and memoize `Track`/`Clip`. | Exp 3c |
