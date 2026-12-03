@@ -744,8 +744,8 @@
         "description": "Dateiinhalt als String."
       },
       "example": {
-        "python": "# Lade eine Datei über URL\nfileData = importFile(\"https://www.w3.org/TR/PNG/iso_8859-1.txt\")",
-        "javascript": "// Lade eine Datei über URL\nvar fileData = importFile(\"https://www.w3.org/TR/PNG/iso_8859-1.txt\");"
+        "python": "# Lade eine Datei über URL\nfileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\")",
+        "javascript": "// Lade eine Datei über URL\nvar fileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\");"
       }
     },
     "init": {
