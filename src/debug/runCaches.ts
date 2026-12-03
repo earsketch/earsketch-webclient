@@ -18,12 +18,12 @@ export interface RunCaches {
 
 const MAX_RUNS = 20
 const history: RunCaches[] = []
-let runCount = 0
 
 const bytesOf = (buffer: AudioBuffer) => buffer.length * buffer.numberOfChannels * 4
 
 async function snapshot() {
-    const run = ++runCount
+    const clipCache = audioCache.stats()
+    const run = clipCache.run // the run that just finished (runner.run calls audioCache.endRun before the measure)
     let sounds = 0
     let soundBytes = 0
     let transformed = 0
@@ -45,7 +45,6 @@ async function snapshot() {
             soundBytes += bytesOf(buffer)
         }
     }
-    const clipCache = audioCache.stats()
     history.push({ run, sounds, soundBytes, transformed, transformedBytes, clips: clipCache.entries, clipBytes: clipCache.bytes })
     if (history.length > MAX_RUNS) history.shift()
 }

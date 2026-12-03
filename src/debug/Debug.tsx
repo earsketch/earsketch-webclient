@@ -31,6 +31,7 @@ interface Sample {
     graphsNeeded: number
     clipCacheMB: number
     clipCacheEntries: number
+    cacheBudgetMB: number
     busyPct: number
     executeMs: number | null
     postRunMs: number | null
@@ -43,6 +44,9 @@ interface Sample {
     soundCacheEntries: number
     heapMB: number | null
     deviceMemoryGB: number | null
+    // RAM the cache budget is sized from (override, navigator, or default).
+    budgetMemoryGB: number
+    budgetMemorySource: audioCache.DeviceMemorySource
     longTaskMaxMs: number
     fps: number
     dawTracks: number
@@ -57,6 +61,7 @@ function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
     const stats = getPlaybackStats()
     const running = getRunning()
     const clipCache = audioCache.stats()
+    const budgetMemory = audioCache.deviceMemory()
     const playerTracks = player.getProjectTracks().map(([, track]) => track)
     const playerEffects = playerTracks.reduce((n, track) => n + Object.keys(track.effects).length, 0)
     const dawTracks: Track[] = store.getState().daw.tracks
@@ -72,6 +77,7 @@ function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
         graphsNeeded: playerEffects === 0 || dawTracks.length === 0 ? 0 : Math.round(playerTracks.length / dawTracks.length),
         clipCacheMB: clipCache.bytes / MB,
         clipCacheEntries: clipCache.entries,
+        cacheBudgetMB: clipCache.budget / MB,
         busyPct: longTasks.busyFraction * 100,
         executeMs: getLastMeasure("es:execute"),
         postRunMs: getLastMeasure("es:postRun"),
@@ -84,6 +90,8 @@ function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
         heapMB: memory ? memory.usedJSHeapSize / MB : null,
         // Approximate RAM in GB, rounded by the browser (Chrome only; not available in Firefox or Safari).
         deviceMemoryGB: (window.navigator as any).deviceMemory ?? null,
+        budgetMemoryGB: budgetMemory.gb,
+        budgetMemorySource: budgetMemory.source,
         longTaskMaxMs: longTasks.maxMs,
         fps,
         dawTracks: Math.max(dawTracks.length - 1, 0), // excluding the mix track
@@ -129,7 +137,7 @@ const Stat = ({ label, value, detail, help, level, children }: {
     </section>
 
 // Cache sizes after each of the last few runs, newest first.
-const RunCachesTable = () => {
+const RunCachesTable = ({ budgetMB }: { budgetMB: number }) => {
     const { t } = useTranslation()
     const runs = getRunCaches().slice(-8).reverse()
     const cell = (count: number, bytes: number) => <td className="text-right pl-2 whitespace-nowrap">{count} · {fmt(bytes / MB)} MB</td>
@@ -155,6 +163,7 @@ const RunCachesTable = () => {
                     </tr>)}
                 </tbody>
             </table>}
+        <p className="text-xs font-mono text-gray-600 dark:text-gray-400 mt-1">{t("debug.runCachesBudget", { budget: fmt(budgetMB) })}</p>
         <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">{t("debug.runCachesHelp")}</p>
     </section>
 }
@@ -243,9 +252,9 @@ export const Debug = () => {
                         detail={t("debug.effectGraphsNeeded", { count: s.graphsNeeded })}
                         level={s.liveGraphs > s.graphsNeeded ? "bad" : "ok"} help={t("debug.effectGraphsHelp")} />
                     <Stat label={t("debug.sliceCache")} value={`${fmt(s.clipCacheMB)} MB`}
-                        detail={t("debug.sliceCacheEntries", { count: s.clipCacheEntries })}
-                        level={s.clipCacheMB > 300 ? "bad" : s.clipCacheMB > 100 ? "warn" : "ok"} help={t("debug.sliceCacheHelp")} />
-                    <RunCachesTable />
+                        detail={t("debug.sliceCacheEntries", { count: s.clipCacheEntries, budget: fmt(s.cacheBudgetMB) })}
+                        level={s.clipCacheMB > s.cacheBudgetMB ? "bad" : s.clipCacheMB > 0.9 * s.cacheBudgetMB ? "warn" : "ok"} help={t("debug.sliceCacheHelp")} />
+                    <RunCachesTable budgetMB={s.cacheBudgetMB} />
                     <Stat label={t("debug.uiBusy")} value={`${fmt(s.busyPct)}%`}
                         level={s.busyPct > 50 ? "bad" : s.busyPct > 20 ? "warn" : "ok"} help={t("debug.uiBusyHelp")} />
                     <Stat label={t("debug.lastRun")}
@@ -264,6 +273,8 @@ export const Debug = () => {
                             <DetailRow label={t("debug.soundCache")} value={String(s.soundCacheEntries)} />
                             <DetailRow label={t("debug.jsHeap")} value={s.heapMB === null ? "–" : `${fmt(s.heapMB)} MB`} />
                             <DetailRow label={t("debug.deviceMemory")} value={s.deviceMemoryGB === null ? "–" : `${s.deviceMemoryGB} GB`} />
+                            <DetailRow label={t("debug.cacheBudget")}
+                                value={t("debug.cacheBudgetValue", { budget: fmt(s.cacheBudgetMB), ram: s.budgetMemoryGB, source: t(`debug.memorySource.${s.budgetMemorySource}`) })} />
                             <DetailRow label={t("debug.longestTask")} value={`${fmt(s.longTaskMaxMs)} ms`} />
                             <DetailRow label={t("debug.fps")} value={fmt(s.fps)} />
                             <DetailRow label={t("debug.dawContents")} value={`${s.dawTracks} / ${s.dawClips}`} />
