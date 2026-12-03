@@ -47,6 +47,7 @@ export class ScheduledParam implements WrappedAudioParam {
     private targets: ParamTarget[] = []
     private bypassed = false
 
+    // `beforeFirstEvent` runs when the parameter is first automated (to add targets lazily).
     constructor(private context: BaseAudioContext, readonly defaultValue: number,
         targets: (AudioParam | ParamTarget)[], private beforeFirstEvent?: () => void) {
         for (const target of targets) this.addTarget(target)
@@ -136,34 +137,6 @@ export class ScheduledParam implements WrappedAudioParam {
     }
 }
 
-function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (AudioParam | AudioNode)[]) {
-    const bypass = new ConstantSourceNode(context, { offset: defaultValue })
-    const automation = new ConstantSourceNode(context, { offset: 0 })
-    const automationGate = new GainNode(context, { gain: 1 })
-    automation.connect(automationGate)
-    for (const output of outputs) {
-        if (output instanceof AudioParam) output.value = 0
-        bypass.connect(output as any)
-        automationGate.connect(output as any)
-    }
-    bypass.start()
-    automation.start()
-    return {
-        setValueAtTime(value: number, time: number) {
-            automation.offset.setValueAtTime(value - bypass.offset.value, time)
-        },
-        linearRampToValueAtTime(value: number, time: number) {
-            automation.offset.linearRampToValueAtTime(value - bypass.offset.value, time)
-        },
-        setBypass(bypass: boolean) {
-            automationGate.gain.value = bypass ? 0 : 1
-        },
-        getBypass() {
-            return automationGate.gain.value === 0
-        },
-    }
-}
-
 export class Effect {
     static DEFAULT_PARAM = ""
     static PARAMETERS: { [key: string]: ParamInfo } = { BYPASS: { default: 0.0, min: 0.0, max: 1.0 } }
@@ -189,28 +162,26 @@ export class Effect {
         this.output = this.bypass // ...and they connect their internal nodes to this.
 
         // dry = BYPASS, wet = 1 - BYPASS
-        this.setupScheduledParam("BYPASS", this.bypassDry.gain, { param: this.bypass.gain, scale: -1, offset: 1 })
+        this.setupParam("BYPASS", this.bypassDry.gain, { param: this.bypass.gain, scale: -1, offset: 1 })
     }
 
     connect(target: AudioNode) { this.out.connect(target) }
 
     destroy() {}
 
+    /** A parameter's default value, scaled to the range its Web Audio nodes expect. */
+    defaultValue(name: string) {
+        const effectType = this.constructor as typeof Effect
+        return effectType.scale(name, effectType.PARAMETERS[name].default)
+    }
+
     static scale(parameter: string, value: number) {
         return (this.PARAMETERS[parameter].scale ?? (x => x))(value, this.PARAMETERS[parameter])
     }
 
-    setupParam(name: string, ...controls: (AudioParam | AudioNode)[]) {
-        const effectType = this.constructor as typeof Effect
-        const defaultValue = effectType.scale(name, effectType.PARAMETERS[name].default)
-        this.parameters[name] = makeParam(this.context, defaultValue, controls)
-    }
-
     /** Set up a parameter that writes its value straight to `targets` (see ScheduledParam). */
-    setupScheduledParam(name: string, ...targets: (AudioParam | ParamTarget)[]) {
-        const effectType = this.constructor as typeof Effect
-        const defaultValue = effectType.scale(name, effectType.PARAMETERS[name].default)
-        const param = new ScheduledParam(this.context, defaultValue, targets)
+    setupParam(name: string, ...targets: (AudioParam | ParamTarget)[]) {
+        const param = new ScheduledParam(this.context, this.defaultValue(name), targets)
         this.parameters[name] = param
         return param
     }
@@ -245,7 +216,7 @@ class MixableEffect extends Effect {
         this.output = wetLevel // for subclasses
 
         // wet = MIX, dry = 1 - MIX
-        this.setupScheduledParam("MIX", wetLevel.gain, { param: dryLevel.gain, scale: -1, offset: 1 })
+        this.setupParam("MIX", wetLevel.gain, { param: dryLevel.gain, scale: -1, offset: 1 })
     }
 }
 
@@ -259,7 +230,7 @@ export class VolumeEffect extends Effect {
         this.input.connect(volume)
         volume.connect(this.output)
 
-        this.setupScheduledParam("GAIN", volume.gain)
+        this.setupParam("GAIN", volume.gain)
     }
 }
 
@@ -281,8 +252,8 @@ export class DelayEffect extends MixableEffect {
         delay.connect(this.output)
         feedback.connect(delay)
 
-        this.setupScheduledParam("DELAY_TIME", delay.delayTime)
-        this.setupScheduledParam("DELAY_FEEDBACK", feedback.gain)
+        this.setupParam("DELAY_TIME", delay.delayTime)
+        this.setupParam("DELAY_FEEDBACK", feedback.gain)
     }
 }
 
@@ -300,8 +271,8 @@ export class FilterEffect extends MixableEffect {
         this.input.connect(filter)
         filter.connect(this.output)
 
-        this.setupScheduledParam("FILTER_FREQ", filter.frequency)
-        this.setupScheduledParam("FILTER_RESONANCE", filter.Q)
+        this.setupParam("FILTER_FREQ", filter.frequency)
+        this.setupParam("FILTER_RESONANCE", filter.Q)
     }
 }
 
@@ -319,8 +290,8 @@ export class CompressorEffect extends Effect {
         this.input.connect(compressor)
         compressor.connect(this.output)
 
-        this.setupScheduledParam("COMPRESSOR_RATIO", compressor.ratio)
-        this.setupScheduledParam("COMPRESSOR_THRESHOLD", compressor.threshold)
+        this.setupParam("COMPRESSOR_RATIO", compressor.ratio)
+        this.setupParam("COMPRESSOR_THRESHOLD", compressor.threshold)
     }
 }
 
@@ -350,7 +321,7 @@ export class PanEffect extends Effect {
         merger.connect(this.output)
 
         // left = 0.5 - 0.5 * LEFT_RIGHT, right = 0.5 + 0.5 * LEFT_RIGHT
-        this.setupScheduledParam("LEFT_RIGHT", { param: panLeft.gain, scale: -0.5, offset: 0.5 }, { param: panRight.gain, scale: 0.5, offset: 0.5 })
+        this.setupParam("LEFT_RIGHT", { param: panLeft.gain, scale: -0.5, offset: 0.5 }, { param: panRight.gain, scale: 0.5, offset: 0.5 })
     }
 }
 
@@ -370,8 +341,37 @@ export class BandpassEffect extends MixableEffect {
         bandpass.connect(this.output)
 
         this.setupParam("BANDPASS_FREQ", bandpass.frequency)
-        this.setupParam("BANDPASS_WIDTH", bandpass.Q)
-        this.setupParam("BANDPASS_RESONANCE", bandpass.Q)
+
+        // BANDPASS_WIDTH and BANDPASS_RESONANCE both set the filter's Q: their values add up. The first of the two to
+        // be automated is scheduled on Q itself (offset by the other's default). If the other is automated too, it
+        // goes through a ConstantSourceNode added to Q, carrying the difference from its default.
+        const [width, resonance] = ["BANDPASS_WIDTH", "BANDPASS_RESONANCE"].map(name => {
+            const param = new ScheduledParam(context, this.defaultValue(name), [], () => automate(param))
+            this.parameters[name] = param
+            return param
+        })
+        bandpass.Q.value = width.defaultValue + resonance.defaultValue
+        let qTaken = false
+        const automate = (param: ScheduledParam) => {
+            if (!qTaken) {
+                qTaken = true
+                const other = param === width ? resonance : width
+                param.addTarget({ param: bandpass.Q, scale: 1, offset: other.defaultValue })
+            } else {
+                const delta = new ConstantSourceNode(context, { offset: 0 })
+                delta.connect(bandpass.Q)
+                delta.start()
+                this.sources.push(delta)
+                param.addTarget({ param: delta.offset, scale: 1, offset: -param.defaultValue })
+            }
+        }
+    }
+
+    sources: ConstantSourceNode[] = []
+
+    override destroy() {
+        super.destroy()
+        for (const source of this.sources) source.stop()
     }
 }
 
@@ -397,12 +397,12 @@ export class Eq3BandEffect extends MixableEffect {
         midpeak.connect(highshelf)
         highshelf.connect(this.output)
 
-        this.setupScheduledParam("EQ3BAND_LOWGAIN", lowshelf.gain)
-        this.setupScheduledParam("EQ3BAND_LOWFREQ", lowshelf.frequency)
-        this.setupScheduledParam("EQ3BAND_MIDGAIN", midpeak.gain)
-        this.setupScheduledParam("EQ3BAND_MIDFREQ", midpeak.frequency)
-        this.setupScheduledParam("EQ3BAND_HIGHGAIN", highshelf.gain)
-        this.setupScheduledParam("EQ3BAND_HIGHFREQ", highshelf.frequency)
+        this.setupParam("EQ3BAND_LOWGAIN", lowshelf.gain)
+        this.setupParam("EQ3BAND_LOWFREQ", lowshelf.frequency)
+        this.setupParam("EQ3BAND_MIDGAIN", midpeak.gain)
+        this.setupParam("EQ3BAND_MIDFREQ", midpeak.frequency)
+        this.setupParam("EQ3BAND_HIGHGAIN", highshelf.gain)
+        this.setupParam("EQ3BAND_HIGHFREQ", highshelf.frequency)
     }
 }
 
@@ -438,7 +438,7 @@ export class ChorusEffect extends MixableEffect {
             inputDelayGain[i].connect(this.output)
         }
 
-        this.setupScheduledParam("CHORUS_LENGTH", ...inputDelay.map(d => d.delayTime))
+        this.setupParam("CHORUS_LENGTH", ...inputDelay.map(d => d.delayTime))
         this.parameters.CHORUS_NUMVOICES = {
             // Presumably this should also set the deactivated voices' gain to 0,
             // but the pre-Refactor code doesn't do that, so this doesn't either.
@@ -459,8 +459,8 @@ export class ChorusEffect extends MixableEffect {
                 return voiceGains[0].getBypass()
             },
         }
-        this.setupScheduledParam("CHORUS_RATE", lfo.frequency)
-        this.setupScheduledParam("CHORUS_MOD", lfoGain.gain)
+        this.setupParam("CHORUS_RATE", lfo.frequency)
+        this.setupParam("CHORUS_MOD", lfoGain.gain)
     }
 }
 
@@ -489,9 +489,9 @@ export class FlangerEffect extends MixableEffect {
         inputDelay.connect(feedback)
         feedback.connect(inputDelay)
 
-        this.setupScheduledParam("FLANGER_LENGTH", inputDelay.delayTime)
-        this.setupScheduledParam("FLANGER_FEEDBACK", feedback.gain)
-        this.setupScheduledParam("FLANGER_RATE", lfo.frequency)
+        this.setupParam("FLANGER_LENGTH", inputDelay.delayTime)
+        this.setupParam("FLANGER_FEEDBACK", feedback.gain)
+        this.setupParam("FLANGER_RATE", lfo.frequency)
     }
 }
 
@@ -527,10 +527,10 @@ export class PhaserEffect extends MixableEffect {
         feedback.connect(shortDelay) // avoid zero-delay cycle
         shortDelay.connect(allpass[0])
 
-        this.setupScheduledParam("PHASER_RANGEMIN", allpass[0].frequency, allpass[1].frequency)
-        this.setupScheduledParam("PHASER_RANGEMAX", allpass[2].frequency, allpass[3].frequency)
-        this.setupScheduledParam("PHASER_FEEDBACK", feedback.gain)
-        this.setupScheduledParam("PHASER_RATE", lfo.frequency)
+        this.setupParam("PHASER_RANGEMIN", allpass[0].frequency, allpass[1].frequency)
+        this.setupParam("PHASER_RANGEMAX", allpass[2].frequency, allpass[3].frequency)
+        this.setupParam("PHASER_FEEDBACK", feedback.gain)
+        this.setupParam("PHASER_RATE", lfo.frequency)
     }
 }
 
@@ -559,8 +559,8 @@ export class TremoloEffect extends MixableEffect {
         shortDelay.connect(inputGain)
         lfoGain.connect(inputGain.gain)
 
-        this.setupScheduledParam("TREMOLO_FREQ", lfo.frequency)
-        this.setupScheduledParam("TREMOLO_AMOUNT", lfoGain.gain)
+        this.setupParam("TREMOLO_FREQ", lfo.frequency)
+        this.setupParam("TREMOLO_AMOUNT", lfoGain.gain)
     }
 }
 
@@ -607,7 +607,7 @@ export class PitchshiftEffect extends MixableEffect {
         this.input.connect(this.shifter)
         this.shifter.connect(this.output)
 
-        this.setupScheduledParam("PITCHSHIFT_SHIFT", this.shifter.parameters.get("shift")!)
+        this.setupParam("PITCHSHIFT_SHIFT", this.shifter.parameters.get("shift")!)
     }
 
     override destroy() {
@@ -652,8 +652,8 @@ export class RingmodEffect extends MixableEffect {
         shortDelay.connect(inputGain)
         ringGain.connect(inputGain.gain)
 
-        this.setupScheduledParam("RINGMOD_MODFREQ", lfo.frequency)
-        this.setupScheduledParam("RINGMOD_FEEDBACK", feedback.gain)
+        this.setupParam("RINGMOD_MODFREQ", lfo.frequency)
+        this.setupParam("RINGMOD_FEEDBACK", feedback.gain)
     }
 }
 
@@ -671,7 +671,7 @@ export class WahEffect extends MixableEffect {
         this.input.connect(bandpass)
         bandpass.connect(this.output)
 
-        this.setupScheduledParam("WAH_POSITION", bandpass.frequency)
+        this.setupParam("WAH_POSITION", bandpass.frequency)
     }
 }
 

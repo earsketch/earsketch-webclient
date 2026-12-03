@@ -708,3 +708,41 @@ Harness: CHORUS max diff 7.7e-3 (-65.3 dB) against a reference-vs-reference floo
 Bench (ms/s per copy, before -> after step 2b -> now): CHORUS 8.08 -> 6.52 -> **4.19** (65 -> 24 nodes),
 PHASER 9.86 -> 8.89 -> **7.81**, FLANGER 2.89 -> 2.30 -> **1.46**, TREMOLO 2.52 -> 1.96 -> **1.21**,
 RINGMOD 2.57 -> 2.00 -> **1.06**.
+
+## 2026-12-03: Effect cost step 2d: BANDPASS and REVERB; stage 2 complete
+
+- REVERB_TIME and REVERB_DAMPFREQ now write all 8 comb filters' feedback gains / lowpass frequencies directly.
+- BANDPASS_WIDTH and BANDPASS_RESONANCE both feed the filter's Q (their values add). The first of the two to be
+  automated is scheduled on Q itself, offset by the other's default; if the other is automated too, it goes through a
+  `ConstantSourceNode` on Q carrying its difference from the default (the old mechanism, for this one rare case;
+  `BandpassEffect.destroy()` stops it). Unautomated: `Q.value = width + resonance`.
+- `makeParam` is gone. No effect starts a `ConstantSourceNode` any more except that BANDPASS case; the remaining
+  always-running sources are the LFO oscillators (CHORUS, FLANGER, PHASER, TREMOLO, RINGMOD), one each.
+
+Harness, all 260 cases: BANDPASS 1.3e-7 (-121 dB; floor 9.5e-8), REVERB 3.0e-7 (-141 dB; floor 2.7e-7), the rest as in
+2b/2c. Only COMPRESSOR differs beyond rounding (the ratio quirk in 2b).
+
+Bench, stage 2 complete (`bench/results-2026-12-03-stage2.json`), ms/s per copy and nodes per copy:
+
+| Effect | before | stage 2 | saved | nodes before -> after |
+|---|---|---|---|---|
+| PITCHSHIFT | 19.02 | 17.68 | 7% | 18 -> 7 |
+| REVERB | 13.34 | 9.16 | 31% | 57 -> 43 |
+| PHASER | 9.86 | 7.85 | 20% | 34 -> 14 |
+| CHORUS | 8.08 | 4.07 | 50% | 65 -> 24 |
+| EQ3BAND | 4.25 | 2.30 | 46% | 35 -> 9 |
+| FLANGER | 2.89 | 1.46 | 49% | 27 -> 10 |
+| RINGMOD | 2.57 | 1.06 | 59% | 25 -> 11 |
+| TREMOLO | 2.52 | 1.18 | 53% | 25 -> 11 |
+| COMPRESSOR | 2.43 | 1.87 | 23% | 15 -> 5 |
+| BANDPASS | 2.24 | 1.10 | 51% | 24 -> 7 |
+| FILTER | 2.14 | 1.09 | 49% | 21 -> 7 |
+| WAH | 2.04 | 1.11 | 46% | 18 -> 7 |
+| DELAY | 1.80 | 0.89 | 50% | 22 -> 8 |
+| DISTORTION | 1.38 | 0.82 | 41% | 17 -> 9 |
+| PAN | 1.11 | 0.55 | 51% | 16 -> 7 |
+| VOLUME | 0.78 | 0.38 | 52% | 12 -> 5 |
+
+(Node counts are what the bench counts for one copy with only the default parameter set.) REVERB's 31% matches
+experiment 7's estimate (~28%); the cheap effects roughly halve. What's left in the cheap effects is the 5-gain
+wrapper (input, wet, dry, out, plus MIX's wet/dry), which stage 3 slims.
