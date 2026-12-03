@@ -14,6 +14,8 @@ export interface RunCaches {
     // Sliced and time-stretched clips (src/app/audioCache.ts).
     clips: number
     clipBytes: number
+    // All three, as counted here (independently of audioCache's own accounting).
+    totalBytes: number
 }
 
 const MAX_RUNS = 20
@@ -45,7 +47,8 @@ async function snapshot() {
             soundBytes += bytesOf(buffer)
         }
     }
-    history.push({ run, sounds, soundBytes, transformed, transformedBytes, clips: clipCache.entries, clipBytes: clipCache.bytes })
+    const totalBytes = soundBytes + transformedBytes + clipCache.bytes
+    history.push({ run, sounds, soundBytes, transformed, transformedBytes, clips: clipCache.entries, clipBytes: clipCache.bytes, totalBytes })
     if (history.length > MAX_RUNS) history.shift()
 }
 

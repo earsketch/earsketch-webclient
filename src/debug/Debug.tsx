@@ -29,7 +29,8 @@ interface Sample {
     underrunFraction: number | null
     liveGraphs: number
     graphsNeeded: number
-    clipCacheMB: number
+    // Sounds, transformed sounds and clips tracked by audioCache.
+    audioCacheMB: number
     clipCacheEntries: number
     cacheBudgetMB: number
     busyPct: number
@@ -75,7 +76,7 @@ function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
         liveGraphs: getLiveEffectGraphs(),
         // The player holds one graph per play (two while looping: current pass + next pass).
         graphsNeeded: playerEffects === 0 || dawTracks.length === 0 ? 0 : Math.round(playerTracks.length / dawTracks.length),
-        clipCacheMB: clipCache.bytes / MB,
+        audioCacheMB: clipCache.totalBytes / MB,
         clipCacheEntries: clipCache.entries,
         cacheBudgetMB: clipCache.budget / MB,
         busyPct: longTasks.busyFraction * 100,
@@ -152,6 +153,7 @@ const RunCachesTable = ({ budgetMB }: { budgetMB: number }) => {
                         <th className="text-right font-normal pl-2">{t("debug.runCachesSounds")}</th>
                         <th className="text-right font-normal pl-2">{t("debug.runCachesTransformed")}</th>
                         <th className="text-right font-normal pl-2">{t("debug.runCachesClips")}</th>
+                        <th className="text-right font-normal pl-2">{t("debug.runCachesTotal")}</th>
                     </tr>
                 </thead>
                 <tbody className="tabular-nums">
@@ -160,6 +162,7 @@ const RunCachesTable = ({ budgetMB }: { budgetMB: number }) => {
                         {cell(r.sounds, r.soundBytes)}
                         {cell(r.transformed, r.transformedBytes)}
                         {cell(r.clips, r.clipBytes)}
+                        <td className={"text-right pl-2 whitespace-nowrap " + (r.totalBytes / MB > budgetMB ? VALUE_CLASSES.bad : "")}>{fmt(r.totalBytes / MB)} MB</td>
                     </tr>)}
                 </tbody>
             </table>}
@@ -251,9 +254,9 @@ export const Debug = () => {
                     <Stat label={t("debug.effectGraphs")} value={String(s.liveGraphs)}
                         detail={t("debug.effectGraphsNeeded", { count: s.graphsNeeded })}
                         level={s.liveGraphs > s.graphsNeeded ? "bad" : "ok"} help={t("debug.effectGraphsHelp")} />
-                    <Stat label={t("debug.sliceCache")} value={`${fmt(s.clipCacheMB)} MB`}
+                    <Stat label={t("debug.sliceCache")} value={`${fmt(s.audioCacheMB)} MB`}
                         detail={t("debug.sliceCacheEntries", { count: s.clipCacheEntries, budget: fmt(s.cacheBudgetMB) })}
-                        level={s.clipCacheMB > s.cacheBudgetMB ? "bad" : s.clipCacheMB > 0.9 * s.cacheBudgetMB ? "warn" : "ok"} help={t("debug.sliceCacheHelp")} />
+                        level={s.audioCacheMB > s.cacheBudgetMB ? "bad" : s.audioCacheMB > 0.9 * s.cacheBudgetMB ? "warn" : "ok"} help={t("debug.sliceCacheHelp")} />
                     <RunCachesTable budgetMB={s.cacheBudgetMB} />
                     <Stat label={t("debug.uiBusy")} value={`${fmt(s.busyPct)}%`}
                         level={s.busyPct > 50 ? "bad" : s.busyPct > 20 ? "warn" : "ok"} help={t("debug.uiBusyHelp")} />

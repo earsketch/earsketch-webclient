@@ -48,7 +48,10 @@ export async function loadBuffersForTransformedClips(result: DAWData) {
 
     for (const [key, def] of Object.entries(result.transformedClips)) {
         // Fetch the sound data for transformed clips
-        if (key in audioLibrary.cache.sounds) continue // Already transformed
+        if (key in audioLibrary.cache.sounds) {
+            audioCache.useSound(key)
+            continue // Already transformed
+        }
         const promise: Promise<[string, TransformedClip, audioLibrary.Sound]> =
             audioLibrary.getSound(def.sourceKey).then(sound => [key, def, sound])
         promises.push(promise)
@@ -80,10 +83,14 @@ export async function loadBuffersForTransformedClips(result: DAWData) {
                 tempo = undefined
             }
         }
-        audioLibrary.cache.sounds[key] = {
+        const entry = audioLibrary.cache.sounds[key] = {
             metadata: Promise.resolve({ ...sound, file_key: key, tempo }),
             buffer: Promise.resolve(buffer),
         }
+        // When evicted, remove it entirely: the next run that uses it makes it again.
+        audioCache.setSound(key, buffer, () => {
+            if (audioLibrary.cache.sounds[key] === entry) delete audioLibrary.cache.sounds[key]
+        })
     }
 }
 

@@ -145,3 +145,74 @@ describe("budget", () => {
         expect(audioCache.endRun().skipped).toBe(0)
     })
 })
+
+describe("sounds", () => {
+    // Stand-in for audioLibrary.cache.sounds: names whose buffers are still held.
+    let held: Set<string>
+    const addSound = (name: string) => {
+        held.add(name)
+        audioCache.setSound(name, buffer(), () => held.delete(name))
+    }
+
+    beforeEach(() => {
+        held = new Set()
+    })
+
+    it("follows three strikes and calls onEvict", () => {
+        audioCache.startRun()
+        addSound("A")
+        addSound("A|SLICE1:2")
+        audioCache.endRun()
+        run()
+        audioCache.useSound("A") // e.g. a preview between runs
+        run()
+        run()
+        expect([...held]).toEqual(["A"])
+        expect(audioCache.stats().kinds.sound.entries).toBe(1)
+        expect(audioCache.stats().kinds.transformed.entries).toBe(0)
+    })
+
+    it("shares the budget with clips", () => {
+        useSmallBudget()
+        audioCache.startRun()
+        addSound("A")
+        addSound("B")
+        audioCache.endRun()
+        run("c", "d") // 4 entries: evict "A"
+        expect([...held]).toEqual(["B"])
+        expect(audioCache.stats().totalBytes).toBe(3 * entrySize)
+    })
+
+    it("counts sounds toward the run's share of the budget", () => {
+        useSmallBudget()
+        audioCache.startRun()
+        addSound("A")
+        addSound("B")
+        addSound("C")
+        expect(audioCache.setClip("c", buffer())).toBe(false)
+        expect(audioCache.endRun().skipped).toBe(1)
+    })
+
+    it("never evicts the sound being previewed", () => {
+        audioCache.startRun()
+        addSound("A")
+        audioCache.endRun()
+        audioCache.setPreviewing("A")
+        for (let i = 0; i < 5; i++) run()
+        expect(held.has("A")).toBe(true)
+        audioCache.setPreviewing(null)
+        run()
+        expect(held.has("A")).toBe(false)
+    })
+
+    it("forgets sounds without calling onEvict when the sound cache is cleared", () => {
+        audioCache.startRun()
+        addSound("A")
+        audioCache.setClip("c", buffer())
+        audioCache.endRun()
+        audioCache.forgetSounds()
+        expect(held.has("A")).toBe(true)
+        expect(audioCache.stats().totalBytes).toBe(entrySize)
+        expect(audioCache.stats().entries).toBe(1)
+    })
+})

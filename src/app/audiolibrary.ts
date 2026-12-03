@@ -1,4 +1,5 @@
 // Fetch audio and metadata from the EarSketch library.
+import * as audioCache from "./audioCache"
 import ctx from "../audio/context"
 import { SoundEntity, SoundType } from "common"
 import esconsole from "../esconsole"
@@ -35,16 +36,27 @@ export async function getSound(name: string): Promise<Sound> {
     if (!cached.buffer) {
         // A request for the sound metadata is already in progress or complete;
         // now we just need to take on a request for the sound buffer.
-        cached.buffer = cached.metadata.then(sound => {
+        const promise: Promise<AudioBuffer> = cached.metadata.then(sound => {
             if (sound === null) {
                 throw new ReferenceError(`Sound ${name} does not exist`)
             }
             return getSoundBuffer(sound)
+        }).then(buffer => {
+            if (cache.sounds[name] === cached && cached.buffer === promise) {
+                // Let the audio cache drop the buffer (keeping the metadata) when it's unused or over budget.
+                audioCache.setSound(name, buffer, () => {
+                    if (cached.buffer === promise) cached.buffer = undefined
+                })
+            }
+            return buffer
         }).catch(error => {
             // Request failed. Remove from cache so future requests can try again.
             cached.buffer = undefined
             throw error
         })
+        cached.buffer = promise
+    } else {
+        audioCache.useSound(name)
     }
 
     const buffer = await cached.buffer
@@ -104,6 +116,7 @@ export function clearCache() {
     esconsole("Clearing the cache", ["debug", "audiolibrary"])
     cache.standardSounds = null
     cache.sounds = {} // this might be overkill, but otherwise deleted / renamed sound cache is still accessible
+    audioCache.forgetSounds()
 }
 
 export function getStandardSounds() {
