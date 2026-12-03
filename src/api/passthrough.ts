@@ -20,6 +20,7 @@ import esconsole from "../esconsole"
 import * as ESUtils from "../esutils"
 import * as userConsole from "../ide/console"
 import * as request from "../request"
+import { stringifyFile } from "./stringify"
 
 class ValueError extends Error {
     constructor(message: string | undefined) {
@@ -575,17 +576,11 @@ export function importFile(_result: DAWData, url: string) {
     checkArgCount("importFile", args, 1, 1)
     checkType("url", "string", url)
 
-    if (url.substring(0, 4) !== "http") {
-        userConsole.warn("File url does not start with http:// - prepending string to url")
-        url = "http://" + url
-    }
-
-    // make the HTTP request
-    return request.post("/thirdparty/stringifyfile", { file_url: url }).then(response => {
+    return stringifyFile(url).then(response => {
         esconsole("File data received: " + response, "PT")
         return response
-    }).catch(() => {
-        throw new InternalError("We could not load the file.")
+    }).catch(err => {
+        throw new Error(`Could not load the file. ${err.message}`)
     })
 }
 

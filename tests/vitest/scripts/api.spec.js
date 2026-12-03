@@ -69,7 +69,7 @@ describe("API function tests", () => {
         beforeEach(() => {
             const realFetch = globalThis.fetch.bind(globalThis)
             vi.spyOn(globalThis, "fetch").mockImplementation((url, opts) => {
-                if (String(url).includes("/thirdparty/stringifyfile")) {
+                if (String(url) === "http://example.com/test.txt") {
                     return Promise.resolve(new Response(IMPORT_FILE_FIXTURE))
                 }
                 return realFetch(url, opts)
