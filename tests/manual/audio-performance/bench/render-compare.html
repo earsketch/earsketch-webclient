@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Effect render comparison</title>
+<style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #fff; color: #111; }
+    table { border-collapse: collapse; margin: 8px 0 24px; }
+    th, td { padding: 2px 8px; border-bottom: 1px solid #ddd; text-align: right; font-variant-numeric: tabular-nums; }
+    th:first-child, td:first-child, td:nth-child(2) { text-align: left; }
+    .ok { color: #166534; } .warn { color: #9a3412; } .bad { color: #b91c1c; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Effect render comparison</h1>
+<p>
+    Renders every effect through <code>buildEffectGraph</code> twice in OfflineAudioContexts: once with a frozen copy of the
+    original code (<code>reference/effects.ts</code>, <code>reference/effectlibrary.ts</code>, from commit 5d162f06) and once
+    with the current <code>src/audio/effects.ts</code>. Same deterministic stereo input, then the max absolute sample
+    difference per case (and the difference's RMS relative to the signal, in dB), next to the reference rendered twice (Chrome sums some AudioParam inputs in a varying order, so
+    the original code itself only reproduces to float rounding in graphs with feedback or fanned-in parameters). Cases cover default, set, ramped (automated), mid-song start, DAW-bypassed parameters, and live
+    bypass toggles during playback (applied with <code>OfflineAudioContext.suspend</code>, the way the DAW calls
+    <code>player.setBypassedEffects</code>).
+    Query options: <code>?effects=VOLUME,REVERB</code> (subset), <code>?capture=1</code> (render only the reference and
+    print hashes), <code>?seconds=4</code>.
+</p>
+<button id="run">Run</button>
+<pre id="status"></pre>
+<div id="out"></div>
+<script type="module">
+import * as cur from "/src/audio/effects.ts"
+import * as ref from "./reference/effects.ts"
+import { TempoMap } from "/src/app/tempo.ts"
+import pitchshiftWorkletURL from "/lib/pitchshift/worklet.js?url"
+
+const q = new URLSearchParams(location.search)
+const RATE = 44100
+const SECONDS = +(q.get("seconds") ?? 4)  // rendered length; input stops at SECONDS - 1 so tails are compared too
+const CAPTURE = q.get("capture") === "1"
+const ONLY = q.get("effects")?.split(",")
+const status = document.getElementById("status")
+const log = msg => { status.textContent += msg + "\n" }
+
+// 240 BPM in 4/4: one measure = 1 s, so envelope measures map to seconds as measure - 1.
+const tempoMap = new TempoMap([{ measure: 1, tempo: 240 }])
+
+// Deterministic stereo input: seeded noise + different sines per channel (so PAN and stereo effects show up).
+function mulberry32(a) {
+    return () => {
+        a |= 0; a = a + 0x6D2B79F5 | 0
+        let t = Math.imul(a ^ a >>> 15, 1 | a)
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
+        return ((t ^ t >>> 14) >>> 0) / 4294967296
+    }
+}
+let input
+function inputBuffer() {
+    if (!input) {
+        const len = RATE * (SECONDS - 1)
+        input = new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: RATE })
+        const rand = mulberry32(12345)
+        for (let c = 0; c < 2; c++) {
+            const d = input.getChannelData(c)
+            const f = c === 0 ? 220 : 331
+            for (let i = 0; i < len; i++) {
+                const env = Math.min(1, i / 441, (len - i) / 441) // 10 ms fades
+                d[i] = env * (0.25 * Math.sin(2 * Math.PI * f * i / RATE) + 0.15 * (rand() * 2 - 1))
+            }
+        }
+    }
+    return input
+}
+
+const set = (value, measure = 1) => [{ measure, value, shape: "square", sourceLines: [] }]
+const ramp = (a, b, c) => [
+    { measure: 1, value: a, shape: "linear", sourceLines: [] },
+    { measure: 2.5, value: b, shape: "square", sourceLines: [] },
+    { measure: 3, value: c, shape: "square", sourceLines: [] },
+]
+// A value away from the default, inside the parameter's range.
+function nonDefault(info, frac = 0.3) {
+    const v = info.min + frac * (info.max - info.min)
+    return Math.abs(v - info.default) < 1e-9 ? info.min + 0.7 * (info.max - info.min) : v
+}
+const at = (info, frac) => info.min + frac * (info.max - info.min)
+
+function casesFor(name, Type) {
+    const params = Object.keys(Type.PARAMETERS)
+    const P = Type.PARAMETERS
+    const D = Type.DEFAULT_PARAM
+    const cases = []
+    cases.push({ name: "default", automations: { [D]: set(P[D].default) } })
+    for (const p of params) cases.push({ name: `set ${p}`, automations: { [p]: set(nonDefault(P[p])) } })
+    for (const p of params) cases.push({ name: `ramp ${p}`, automations: { [p]: ramp(at(P[p], 0.2), at(P[p], 0.8), at(P[p], 0.5)) } })
+    // Everything set, the default param and MIX ramped (BYPASS left at 0 so the effect is audible).
+    const all = {}
+    for (const p of params) if (p !== "BYPASS") all[p] = set(nonDefault(P[p], 0.4))
+    all[D] = ramp(at(P[D], 0.1), at(P[D], 0.9), at(P[D], 0.6))
+    if (P.MIX) all.MIX = ramp(0.2, 0.9, 0.6)
+    cases.push({ name: "all", automations: all })
+    cases.push({ name: "all, start at 1.5 s", automations: all, startTime: 1.5 })
+    cases.push({ name: "BYPASS ramp + all", automations: { ...all, BYPASS: ramp(0, 1, 0.3) } })
+    cases.push({ name: `all, ${D} bypassed`, automations: all, bypassed: [`${name}-${D}`] })
+    cases.push({ name: "all, every param bypassed", automations: all, bypassed: Object.keys(all).map(p => `${name}-${p}`) })
+    // Live toggles while playing (the DAW's bypass buttons), during ramps.
+    const every = Object.keys(all).map(p => `${name}-${p}`)
+    cases.push({
+        name: `live toggle ${D}`, automations: all, live: true,
+        toggles: [{ time: 1.2, bypassed: [`${name}-${D}`] }, { time: 1.8, bypassed: [] }],
+    })
+    cases.push({
+        name: "live toggle all", automations: all, live: true,
+        toggles: [{ time: 1.2, bypassed: every }, { time: 1.8, bypassed: [] }, { time: 2.6, bypassed: every }],
+    })
+    return cases
+}
+
+// The player's per-track bypass logic (player.setBypassedEffects) for one track's effects.
+function refApplyBypass(effects, bypassed) {
+    for (const [name, effect] of Object.entries(effects)) {
+        for (const param of effect.automations) {
+            effect.parameters[param].setBypass(bypassed.includes(`${name}-${param}`))
+        }
+        effect.updateBypass()
+    }
+}
+
+async function newContext(worklet) {
+    const ctx = new OfflineAudioContext({ numberOfChannels: 2, length: RATE * SECONDS, sampleRate: RATE })
+    if (worklet) await ctx.audioWorklet.addModule(pitchshiftWorkletURL)
+    return ctx
+}
+
+async function render(mod, effectName, c) {
+    for (let attempt = 0; ; attempt++) {
+        const ctx = await newContext(effectName === "PITCHSHIFT")
+        const src = new AudioBufferSourceNode(ctx, { buffer: inputBuffer() })
+        const track = { clips: [], effects: { [effectName]: c.automations } }
+        let graph
+        try {
+            graph = mod.buildEffectGraph(ctx, track, tempoMap, c.startTime ?? 0, 0, c.bypassed ?? [])
+        } catch (e) {
+            // The pitchshift processor sometimes fails to register after many contexts; retry on a fresh one.
+            if (effectName !== "PITCHSHIFT" || attempt >= 4) throw e
+            await new Promise(resolve => setTimeout(resolve, 2000))
+            continue
+        }
+        src.connect(graph.input)
+        graph.output.connect(ctx.destination)
+        src.start(0)
+        const applyBypass = mod === cur ? (cur.setEffectBypass ?? refApplyBypass) : refApplyBypass
+        for (const toggle of c.toggles ?? []) {
+            ctx.suspend(toggle.time).then(() => {
+                applyBypass(graph.effects, toggle.bypassed)
+                ctx.resume()
+            })
+        }
+        return await ctx.startRendering()
+    }
+}
+
+function compare(a, b) {
+    let max = 0; let maxAt = 0; let first = -1; let peak = 0; let e2 = 0; let s2 = 0
+    for (let c = 0; c < a.numberOfChannels; c++) {
+        const x = a.getChannelData(c); const y = b.getChannelData(c)
+        for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i])
+            e2 += d * d; s2 += x[i] * x[i]
+            if (d > max) { max = d; maxAt = i }
+            if (d > 1e-6 && (first < 0 || i < first)) first = i
+            if (Math.abs(x[i]) > peak) peak = Math.abs(x[i])
+        }
+    }
+    // errDb: RMS of the difference relative to the reference's RMS (-Infinity when identical).
+    const errDb = e2 === 0 ? -Infinity : +(10 * Math.log10(e2 / s2)).toFixed(1)
+    return { max, maxAt: maxAt / RATE, firstAbove1e6: first < 0 ? null : first / RATE, peak, errDb }
+}
+
+// Largest sample-to-sample jump within 30 ms after each live toggle: a click indicator.
+function maxStep(buf, times) {
+    let max = 0
+    for (const t of times) {
+        const i0 = Math.round(t * RATE); const i1 = Math.min(buf.length, i0 + Math.round(0.03 * RATE))
+        for (let c = 0; c < buf.numberOfChannels; c++) {
+            const x = buf.getChannelData(c)
+            for (let i = Math.max(1, i0 - 128); i < i1; i++) max = Math.max(max, Math.abs(x[i] - x[i - 1]))
+        }
+    }
+    return max
+}
+
+// Mean |x| per 200 ms bin and channel: a fingerprint that survives the reference's own rounding noise.
+function profile(buf) {
+    const bin = RATE / 5
+    const out = []
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+        const x = buf.getChannelData(c)
+        for (let i = 0; i < x.length; i += bin) {
+            let s = 0
+            for (let j = i; j < Math.min(x.length, i + bin); j++) s += Math.abs(x[j])
+            out.push(+(s / bin).toPrecision(6))
+        }
+    }
+    return out
+}
+const profileDiff = (a, b) => Math.max(...a.map((x, i) => Math.abs(x - b[i])))
+
+function hash(buf) {
+    let h = 0x811c9dc5
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+        const u = new Uint32Array(buf.getChannelData(c).buffer)
+        for (let i = 0; i < u.length; i++) { h ^= u[i]; h = Math.imul(h, 0x01000193) }
+    }
+    return (h >>> 0).toString(16)
+}
+
+const cls = d => d === 0 ? "ok" : d <= 1e-5 ? "ok" : d <= 1e-3 ? "warn" : "bad"
+
+async function run() {
+    document.getElementById("run").disabled = true
+    status.textContent = ""
+    document.getElementById("out").innerHTML = ""
+    let captured = null
+    if (!CAPTURE) {
+        try { captured = await (await fetch("render-reference-2026-12-03.json")).json() } catch { log("no captured reference JSON") }
+    }
+    const results = { userAgent: navigator.userAgent, seconds: SECONDS, cases: [] }
+    const names = Object.keys(ref.EFFECT_MAP).filter(n => n !== "TEMPO" && (!ONLY || ONLY.includes(n)))
+    for (const name of names) {
+        const rows = []
+        for (const c of casesFor(name, ref.EFFECT_MAP[name])) {
+            const id = `${name} / ${c.name}`
+            const a = await render(ref, name, c)
+            const row = { id, refHash: hash(a), refProfile: profile(a) }
+            if (captured?.cases?.[id]) {
+                // Exact hash, or the same 200 ms level profile (some graphs sum AudioParam inputs in a varying order).
+                row.refMatchesCapture = captured.cases[id].hash === row.refHash || profileDiff(captured.cases[id].profile, row.refProfile) < 1e-5
+            }
+            if (!CAPTURE) {
+                // The reference against itself: Chrome sums some inputs in a varying order, so this is the noise floor.
+                const self = compare(a, await render(ref, name, c))
+                row.noise = self.max
+                row.noiseDb = self.errDb
+                const b = await render(cur, name, c)
+                Object.assign(row, compare(a, b))
+                if (c.toggles) {
+                    const times = c.toggles.map(t => t.time)
+                    row.refStep = maxStep(a, times)
+                    row.curStep = maxStep(b, times)
+                }
+            }
+            rows.push(row)
+            results.cases.push(CAPTURE ? row : { ...row, refProfile: undefined })
+        }
+        const worst = Math.max(...rows.map(r => r.max ?? 0))
+        const noise = Math.max(...rows.map(r => r.noise ?? 0))
+        const errDb = Math.max(...rows.map(r => r.errDb ?? -Infinity))
+        const noiseDb = Math.max(...rows.map(r => r.noiseDb ?? -Infinity))
+        log(`${name}: ${rows.length} cases${CAPTURE ? "" : `, max diff ${worst.toExponential(2)}, worst error ${errDb} dB` +
+            ` (ref vs ref: ${noise.toExponential(2)}, ${noiseDb} dB)`}`)
+        if (!CAPTURE) renderTable(name, rows)
+    }
+    if (CAPTURE) {
+        results.cases = Object.fromEntries(results.cases.map(r => [r.id, { hash: r.refHash, profile: r.refProfile }]))
+    } else {
+        const mismatched = results.cases.filter(r => r.refMatchesCapture === false).length
+        log(`reference hashes matching the captured reference: ${results.cases.filter(r => r.refMatchesCapture).length}/${results.cases.length}` +
+            (mismatched ? ` (${mismatched} MISMATCHED)` : ""))
+    }
+    log("done")
+    window.compareResults = results
+    document.getElementById("run").disabled = false
+    return results
+}
+
+function renderTable(name, rows) {
+    const fmt = x => x === undefined || x === null ? "-" : typeof x === "number" ? (x === 0 ? "0" : x.toExponential(2)) : String(x)
+    document.getElementById("out").insertAdjacentHTML("beforeend", `<h2>${name}</h2><table>
+        <tr><th>Case</th><th>ref = capture</th><th>ref vs ref</th><th>dB</th><th>max diff</th><th>error dB</th><th>at (s)</th><th>first &gt; 1e-6 (s)</th><th>peak</th><th>click: ref step</th><th>cur step</th></tr>
+        ${rows.map(r => `<tr><td>${r.id.split(" / ")[1]}</td><td>${fmt(r.refMatchesCapture)}</td><td>${fmt(r.noise)}</td><td>${r.noiseDb}</td><td class="${cls(r.max)}">${fmt(r.max)}</td><td>${r.errDb}</td>
+        <td>${r.maxAt?.toFixed(3) ?? "-"}</td><td>${r.firstAbove1e6?.toFixed(3) ?? "-"}</td><td>${r.peak?.toFixed(3) ?? "-"}</td>
+        <td>${fmt(r.refStep)}</td><td>${fmt(r.curStep)}</td></tr>`).join("")}</table>`)
+}
+
+document.getElementById("run").onclick = run
+window.runCompare = run
+</script>
+</body>
+</html>
