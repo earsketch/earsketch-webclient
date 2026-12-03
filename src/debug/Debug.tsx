@@ -153,7 +153,6 @@ const RunCachesTable = ({ budgetMB }: { budgetMB: number }) => {
                         <th className="text-right font-normal pl-2">{t("debug.runCachesSounds")}</th>
                         <th className="text-right font-normal pl-2">{t("debug.runCachesTransformed")}</th>
                         <th className="text-right font-normal pl-2">{t("debug.runCachesClips")}</th>
-                        <th className="text-right font-normal pl-2">{t("debug.runCachesTotal")}</th>
                     </tr>
                 </thead>
                 <tbody className="tabular-nums">
@@ -162,11 +161,12 @@ const RunCachesTable = ({ budgetMB }: { budgetMB: number }) => {
                         {cell(r.sounds, r.soundBytes)}
                         {cell(r.transformed, r.transformedBytes)}
                         {cell(r.clips, r.clipBytes)}
-                        <td className={"text-right pl-2 whitespace-nowrap " + (r.totalBytes / MB > budgetMB ? VALUE_CLASSES.bad : "")}>{fmt(r.totalBytes / MB)} MB</td>
                     </tr>)}
                 </tbody>
             </table>}
-        <p className="text-xs font-mono text-gray-600 dark:text-gray-400 mt-1">{t("debug.runCachesBudget", { budget: fmt(budgetMB) })}</p>
+        <p className={"text-xs font-mono mt-1 " + (runs.length > 0 && runs[0].totalBytes / MB > budgetMB ? VALUE_CLASSES.bad : "text-gray-600 dark:text-gray-400")}>
+            {t("debug.runCachesBudget", { total: runs.length > 0 ? fmt(runs[0].totalBytes / MB) : "–", budget: fmt(budgetMB) })}
+        </p>
         <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">{t("debug.runCachesHelp")}</p>
     </section>
 }
