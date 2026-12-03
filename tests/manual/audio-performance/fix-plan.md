@@ -2,6 +2,7 @@
 
 Prioritized fixes for the issues found in `process.md`. Crashes first, then cheap wins, then refactors.
 Background and hypotheses: `plan.md`. Effect internals: `effect-graph.md`.
+Detailed plans: `plan-clip-cache.md` (1), `plan-loop-graph.md` (3), `plan-daw-redraw.md` (4), `plan-effect-cost.md` (6, 8).
 
 | # | Issue | Fix | Evidence |
 |---|---|---|---|
