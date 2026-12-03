@@ -427,7 +427,7 @@ export class ChorusEffect extends MixableEffect {
         const lfo = new OscillatorNode(context)
         const lfoGain = new GainNode(context)
         // Only the first delay node (voice) is active initially.
-        const voiceGains = inputDelayGain.map((g, i) => makeParam(context, i === 0 ? 1 : 0, [g.gain]))
+        const voiceGains = inputDelayGain.map((g, i) => new ScheduledParam(context, i === 0 ? 1 : 0, [g.gain]))
         lfo.start()
         lfo.connect(lfoGain)
         for (let i = 0; i < ChorusEffect.MAX_VOICES; i++) {
@@ -438,7 +438,7 @@ export class ChorusEffect extends MixableEffect {
             inputDelayGain[i].connect(this.output)
         }
 
-        this.setupParam("CHORUS_LENGTH", ...inputDelay.map(d => d.delayTime))
+        this.setupScheduledParam("CHORUS_LENGTH", ...inputDelay.map(d => d.delayTime))
         this.parameters.CHORUS_NUMVOICES = {
             // Presumably this should also set the deactivated voices' gain to 0,
             // but the pre-Refactor code doesn't do that, so this doesn't either.
@@ -452,15 +452,15 @@ export class ChorusEffect extends MixableEffect {
                     voiceGains[i].linearRampToValueAtTime(1, time)
                 }
             },
-            setBypass(bypass: boolean) {
-                voiceGains.map((g: WrappedAudioParam) => g.setBypass(bypass))
+            setBypass(bypass: boolean, fade?: number) {
+                voiceGains.map((g: WrappedAudioParam) => g.setBypass(bypass, fade))
             },
             getBypass() {
                 return voiceGains[0].getBypass()
             },
         }
-        this.setupParam("CHORUS_RATE", lfo.frequency)
-        this.setupParam("CHORUS_MOD", lfoGain.gain)
+        this.setupScheduledParam("CHORUS_RATE", lfo.frequency)
+        this.setupScheduledParam("CHORUS_MOD", lfoGain.gain)
     }
 }
 
@@ -489,9 +489,9 @@ export class FlangerEffect extends MixableEffect {
         inputDelay.connect(feedback)
         feedback.connect(inputDelay)
 
-        this.setupParam("FLANGER_LENGTH", inputDelay.delayTime)
-        this.setupParam("FLANGER_FEEDBACK", feedback.gain)
-        this.setupParam("FLANGER_RATE", lfo.frequency)
+        this.setupScheduledParam("FLANGER_LENGTH", inputDelay.delayTime)
+        this.setupScheduledParam("FLANGER_FEEDBACK", feedback.gain)
+        this.setupScheduledParam("FLANGER_RATE", lfo.frequency)
     }
 }
 
@@ -527,10 +527,10 @@ export class PhaserEffect extends MixableEffect {
         feedback.connect(shortDelay) // avoid zero-delay cycle
         shortDelay.connect(allpass[0])
 
-        this.setupParam("PHASER_RANGEMIN", allpass[0].frequency, allpass[1].frequency)
-        this.setupParam("PHASER_RANGEMAX", allpass[2].frequency, allpass[3].frequency)
-        this.setupParam("PHASER_FEEDBACK", feedback.gain)
-        this.setupParam("PHASER_RATE", lfo.frequency)
+        this.setupScheduledParam("PHASER_RANGEMIN", allpass[0].frequency, allpass[1].frequency)
+        this.setupScheduledParam("PHASER_RANGEMAX", allpass[2].frequency, allpass[3].frequency)
+        this.setupScheduledParam("PHASER_FEEDBACK", feedback.gain)
+        this.setupScheduledParam("PHASER_RATE", lfo.frequency)
     }
 }
 
@@ -559,8 +559,8 @@ export class TremoloEffect extends MixableEffect {
         shortDelay.connect(inputGain)
         lfoGain.connect(inputGain.gain)
 
-        this.setupParam("TREMOLO_FREQ", lfo.frequency)
-        this.setupParam("TREMOLO_AMOUNT", lfoGain.gain)
+        this.setupScheduledParam("TREMOLO_FREQ", lfo.frequency)
+        this.setupScheduledParam("TREMOLO_AMOUNT", lfoGain.gain)
     }
 }
 
@@ -652,8 +652,8 @@ export class RingmodEffect extends MixableEffect {
         shortDelay.connect(inputGain)
         ringGain.connect(inputGain.gain)
 
-        this.setupParam("RINGMOD_MODFREQ", lfo.frequency)
-        this.setupParam("RINGMOD_FEEDBACK", feedback.gain)
+        this.setupScheduledParam("RINGMOD_MODFREQ", lfo.frequency)
+        this.setupScheduledParam("RINGMOD_FEEDBACK", feedback.gain)
     }
 }
 

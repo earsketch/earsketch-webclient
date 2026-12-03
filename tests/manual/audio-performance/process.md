@@ -694,3 +694,17 @@ DELAY 1.80 -> 0.90, WAH 2.04 -> 1.09, FILTER 2.14 -> 1.10, BANDPASS 2.24 -> 1.68
 TREMOLO 2.52 -> 1.96, RINGMOD 2.57 -> 2.00, FLANGER 2.89 -> 2.30, EQ3BAND 4.25 -> 2.30, CHORUS 8.08 -> 6.52,
 PHASER 9.86 -> 8.89, REVERB 13.34 -> 11.79, PITCHSHIFT 19.02 -> 17.44. Every effect gains from the wrappers
 (BYPASS and MIX were 6 always-running sources plus 2 inverters per mixable effect).
+
+## 2026-12-03: Effect cost step 2c: plain values for the LFO effects
+
+CHORUS (including its 8 voice gains, which were 16 always-running sources on their own), FLANGER, PHASER,
+TREMOLO and RINGMOD. The LFO signals stay connected to the parameters they modulate; only the constant part (the
+parameter's own value) moved from a signal to `.value` / scheduled events.
+
+Harness: CHORUS max diff 7.7e-3 (-65.3 dB) against a reference-vs-reference floor of 7.6e-3 (-65.3 dB); FLANGER 2.4e-3
+(-61.5 dB) vs floor 2.4e-3 (-65.8 dB); PHASER 2.3e-5 vs floor 2.0e-5; TREMOLO 8.6e-7 (-126 dB); RINGMOD 1.6e-5
+(-117 dB, its feedback loop amplifies 1-ulp differences). All at the float-rounding level.
+
+Bench (ms/s per copy, before -> after step 2b -> now): CHORUS 8.08 -> 6.52 -> **4.19** (65 -> 24 nodes),
+PHASER 9.86 -> 8.89 -> **7.81**, FLANGER 2.89 -> 2.30 -> **1.46**, TREMOLO 2.52 -> 1.96 -> **1.21**,
+RINGMOD 2.57 -> 2.00 -> **1.06**.
