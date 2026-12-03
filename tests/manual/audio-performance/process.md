@@ -611,3 +611,102 @@ Listening files (scratchpad, not committed): the 4-sound mix through the live pa
   3. Give the mix headroom, e.g. a mix gain of 1/sqrt(N tracks) or a fixed -6 dB. Simpler, but it makes
      single-track scripts quieter, and stacked identical sounds still clip.
   4. Show a clip indicator or meter in the DAW so students can see why it sounds bad.
+
+## 2026-12-03: Fix 1, bounded clip and sound caches (branch `fix-clip-cache`)
+
+Implements `plan-clip-cache.md`. Worktree `earsketch-webclient-clip-cache`, dev server on :8892, Chrome on the
+32 GB Mac (`navigator.deviceMemory` 32), playwright-cli session `claude-earsketch-clipcache`.
+
+### What changed
+
+- **Cache module** (`src/app/audioCache.ts`). The clip cache moved out of `postRun.ts`. A run is one top-level
+  `postRun`: `runner.run` calls `startRun()` before it and `endRun()` after it (in a `finally`). `analyzeTrack`
+  calls `postRun` during script execution; those don't count as runs, and their lookups count as the previous
+  run.
+- **Three strikes.** Each entry records the run that last used it (hit or new entry). `endRun` evicts entries with
+  `run - lastUsedRun >= 3`. The map is kept in least-recently-used order, so eviction only scans the stale front.
+- **Byte budget.** `min(0.3 × 1.77 × sqrt(RAM GB), RAM / 2)` with RAM from `navigator.deviceMemory`, 4 GB when
+  missing (named constants `BUDGET_SHARE`, `FAILURE_GB_PER_SQRT_GB`, `MAX_RAM_SHARE`, `DEFAULT_DEVICE_MEMORY_GB`).
+  Bytes are counted as `length × channels × 4`. Past the budget, least recently used entries are evicted, at each
+  new entry (so a run doesn't peak at twice the budget) and at the end of the run. Entries used by the current
+  run are never evicted.
+- **Per-run limit.** Once the current run's own entries (hits + new, sounds included) would pass the budget, new
+  clips aren't cached for the rest of the run. They're still made and played. The user console gets one warning
+  per run with the number skipped (`messages:dawservice.clipCacheFull`).
+- **Testing override.** `localStorage.setItem("esDeviceMemoryOverride", "2")`; the budget is recomputed at the
+  start of each run.
+- **Sound cache.** `getSound` registers each decoded buffer and records a use on every call (including sound
+  browser previews); `loadBuffersForTransformedClips` registers transformed sounds. Same three strikes and the
+  same (shared) budget. Evicting a sound drops its buffer and keeps its metadata; evicting a transformed (`|`)
+  sound deletes its entry, and the next run that uses it makes it again. The sound being previewed is pinned
+  (`audioCache.setPreviewing`) and never evicted. `clearCache` forgets all tracked sounds. Sounds are never
+  refused by the per-run limit, since `postRun` looks them up by key.
+- **Debug panel.** "Audio cache" shows the shared total against the budget (amber at 90%, red past it); Details
+  shows "Audio cache budget: 769 MB from 2 GB (override)"; the run caches table uses the cache's run counter and
+  shows "Total X MB of Y MB budget" under it. (A fourth Total column didn't fit the panel.)
+- 15 unit tests in `tests/vitest/src/app/audioCache.spec.ts`: eviction count, hits resetting it, lookups between
+  runs, byte totals, current-run entries kept, budget formula and override, LRU past the budget, per-run limit,
+  hits counting toward it, sounds sharing the budget, preview pin, `forgetSounds`.
+
+### Verification
+
+`slice_crash.py` (TEMPO 140, 2000 slices per run), deviceMemory override **2** (budget 769 MB), 26 runs
+without playback. Heap and live `AudioBuffer`s (`instrument.js`) after a forced GC:
+
+| run | run ms | clips cached | cache MB | JS heap MB | live buffers MB |
+|---|---|---|---|---|---|
+| 1 | 4789 | 1327 | 768 | 898 | |
+| 5 | 4648 | 1333 | 768 | 954 | |
+| 10 | 4460 | 1331 | 768 | 1087 | |
+| 15 | 4739 | 1337 | 768 | 1108 | |
+| 20 | 4694 | 1344 | 768 | 1197 | |
+| 22 | 4591 | 1346 | 768 | 1248 | 1044 |
+| 23 | 4878 | | 768 | 1287 | 1078 |
+| 24 | 4873 | | 768 | 1218 | 1005 |
+| 25 | 4729 | | 768 | 1148 | 931 |
+| 26 | 4531 | | 768 | 1153 | 932 |
+
+- **The cache stays at the budget** (768 of 769 MB) on every run; ~670 of each run's 2000 slices aren't
+  cached, and the console says so once per run.
+- **The heap levels off at ~0.9-1.3 GB** instead of growing ~1.15 GB per run (experiment 8: 9.4 GB after 8
+  runs). It moves with the live buffers: the cache plus the current DAW result's uncached slices. Heap minus live
+  buffers grew ~4 MB per run over runs 22-26 (204 → 221 MB); not audio, not investigated (the user console
+  alone held ~1,900 lines).
+- Run time is unchanged (~4.6 s, mostly Skulpt, as in experiment 8).
+
+Same script **without the override** (32 GB → budget 3076 MB), 8 runs:
+
+| run | clips cached | cache MB | JS heap MB |
+|---|---|---|---|
+| 1 | 2000 | 1159 | 1276 |
+| 2 | 4000 | 2316 | 2438 |
+| 3 | 5339 | 3074 | 3215 |
+| 4-8 | ~5340 | 3074-3075 | 3244-3337 |
+
+Levels off at the budget from run 3 (before: 9.3 GB after 8 runs and still growing).
+
+**Second runs still hit the cache.** A deterministic slice song (seeded, fixed sounds, 300 `insertMediaSection`
+slices at 100 BPM so every slice is time-stretched, plus `fitMedia`, `createAudioSlice`, `makeBeat`):
+
+| run | run ms | audio prep (postRun) ms | clips |
+|---|---|---|---|
+| 1 | 1279 | 751 | 304 |
+| 2-6 | 736-750 | 62-65 | 304 |
+
+(`slice_stress.py` with `SEED = 7` isn't deterministic: `selectRandomFile` uses JavaScript's `Math.random`, not
+the seeded Python RNG, so most keys change every run. That's why the song above was used.)
+
+**Sounds and transformed sounds.** After the song, a one-sound script run 3 times: sounds went 6 → 3 (the snare
+plus the two metronome sounds), transformed 1 → 0, clips 305 → 1 on the third run. Running the song again
+re-made everything and played correctly: audio prep 500 ms (vs. 751 cold, 63 warm). Re-loading an evicted sound
+is cheap: the static audio has no `Cache-Control` but has `Last-Modified`, so Chrome caches it heuristically;
+re-fetch took ~1 ms and `decodeAudioData` 3-7 ms per sound (3.4-10.7 s sounds).
+
+**Preview pin.** With the one-sound script loaded, previewed `YG_ELECTRO_RHODES_1` (10.7 s) and re-ran during
+the preview: it stayed (4 sounds) on the run where three strikes would have dropped it, and was evicted on the
+first run after the preview ended (3 sounds).
+
+**`tempo_cache_key.py`** behaves as before (breakbeat buffers 4.00 / 4.27 / 4.27 s); the `TempoMap.slice` bug is
+left for its own fix.
+
+Tests: `npm test` 95 passed, `npm run test:scripts` 222 passed. Not yet checked on the Chromebook.
