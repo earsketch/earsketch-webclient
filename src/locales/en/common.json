@@ -34,7 +34,7 @@
     "debug.audioHelp": "A dropout is a ~3 ms block the audio thread couldn't finish in time. Crackling starts at a few per second; when it misses almost every block, audio goes silent.",
     "debug.effectGraphs": "Effect graphs running",
     "debug.effectGraphsNeeded": "player needs {{count}}",
-    "debug.effectGraphsHelp": "Every play, re-run, and loop pass builds one. Extra ones are leaked: never released, and they use audio CPU while their effect tails ring, even when paused.",
+    "debug.effectGraphsHelp": "Graphs the player has built and not released. Every play, re-run, and loop pass builds one. Extra ones are leaked: they stay connected, use memory, keep effect LFOs running, and use audio CPU while their effect tails ring, even when paused.",
     "debug.sliceCache": "Slice cache",
     "debug.sliceCacheEntries": "{{count}} slices",
     "debug.sliceCacheHelp": "Sliced and time-stretched clips. Grows with every new slice point and is never freed.",

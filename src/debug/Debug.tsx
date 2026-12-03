@@ -14,7 +14,8 @@ import * as player from "../audio/player"
 import * as audioLibrary from "../app/audiolibrary"
 import { getClipCacheStats } from "../app/postRun"
 import { Track } from "../types/common"
-import { getBuffers, getCreated, getLastMeasure, getLiveEffectGraphs, getLongTasks, getRunning } from "./debugStats"
+import { getLiveGraphCount } from "../audio/common"
+import { getBuffers, getCreated, getLastMeasure, getLongTasks, getRunning } from "./debugStats"
 
 const HISTORY = 60 // samples (seconds)
 const MB = 2 ** 20
@@ -57,7 +58,6 @@ function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
     const running = getRunning()
     const clipCache = getClipCacheStats()
     const playerTracks = player.getProjectTracks().map(([, track]) => track)
-    const playerEffects = playerTracks.reduce((n, track) => n + Object.keys(track.effects).length, 0)
     const dawTracks: Track[] = store.getState().daw.tracks
     const longTasks = getLongTasks(5000)
     const memory = (window.performance as any).memory
@@ -66,9 +66,9 @@ function takeSample(prev: Baseline, fps: number): [Sample, Baseline] {
         state: context.state,
         underrunsPerSec: stats ? (stats.underrunEvents - prev.underruns) / seconds : null,
         underrunFraction: stats ? (stats.underrunDuration - prev.underrunDuration) / seconds : null,
-        liveGraphs: getLiveEffectGraphs(),
+        liveGraphs: getLiveGraphCount(),
         // The player holds one graph per play (two while looping: current pass + next pass).
-        graphsNeeded: playerEffects === 0 || dawTracks.length === 0 ? 0 : Math.round(playerTracks.length / dawTracks.length),
+        graphsNeeded: dawTracks.length === 0 ? 0 : Math.round(playerTracks.length / dawTracks.length),
         clipCacheMB: clipCache.bytes / MB,
         clipCacheEntries: clipCache.entries,
         busyPct: longTasks.busyFraction * 100,

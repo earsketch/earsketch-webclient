@@ -922,3 +922,16 @@ Notes from `lib/pitchshift/worklet-post.js` and `dsp.c`:
 - Bug noticed: `process()` drops shifters with `this.shifters.pop()` when the input's channel count shrinks (e.g. an
   input becoming silent or disconnected) without calling `destroy()`, so the WASM `malloc`'d state (~12 KB each)
   leaks every time. Not fixed here.
+
+## 2026-12-03: Debug panel "Effect graphs running" counts player graphs directly
+
+After stage 2 the stat always read 0: it grouped `ConstantSourceNode`s started in the same task into graphs, and
+effects no longer start any. It now counts project graphs explicitly: `player.play()` registers each graph it
+builds (`addLiveGraph` in `src/audio/common.ts`), and a graph leaves the count only when something releases it
+(`releaseLiveGraph`). Nothing on this branch releases graphs (`clearAudioGraph` silences them but leaves them
+connected), so cleared graphs stay counted, which is the leak. When this branch is combined with
+`fix-effect-graph-leak`, its `releaseGraph` should call `releaseLiveGraph`, and ringing graphs stay counted until
+released, as there. "Player needs" now counts graphs with or without effects, matching what is registered.
+
+Checked in the app (3 tracks with REVERB): 0 before playing, 1 while playing, still 1 after Pause (leaked), 4 after
+three more plays; the panel shows "4, player needs 0". `tsc`, eslint and `npm test` (80) pass.

@@ -17,6 +17,15 @@ export interface TrackGraph {
     output: GainNode
 }
 
+// Project graphs the player has built and not yet released, for the Debug panel. Effects no longer start
+// ConstantSourceNodes, so graphs can't be found by watching sources start; the player registers each one.
+// Nothing on this branch releases a graph (clearAudioGraph silences it but leaves it connected), so cleared
+// graphs stay counted: that is the leak. A fix that disconnects a graph should call releaseLiveGraph().
+const liveGraphs = new Set<ProjectGraph>()
+export const addLiveGraph = (graph: ProjectGraph) => { liveGraphs.add(graph) }
+export const releaseLiveGraph = (graph: ProjectGraph) => { liveGraphs.delete(graph) }
+export const getLiveGraphCount = () => liveGraphs.size
+
 export function clearAudioGraph(projectGraph: ProjectGraph, delay = 0) {
     for (const track of projectGraph.tracks) {
         track.output.gain.setValueAtTime(0, context.currentTime + delay)
