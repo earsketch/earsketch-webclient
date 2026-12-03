@@ -1,0 +1,55 @@
+{
+ "n": 20,
+ "seconds": 20,
+ "reps": 5,
+ "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+ "krate": {
+  "PHASER": {
+   "aRate": 7.882,
+   "kRate": 4.293,
+   "errorDb": -30.5
+  },
+  "CHORUS": {
+   "aRate": 3.897,
+   "kRate": 3.257,
+   "errorDb": -26.8
+  },
+  "FLANGER": {
+   "aRate": 1.126,
+   "kRate": 0.994,
+   "errorDb": -13.8
+  }
+ },
+ "convolver": {
+  "impulseResponse": {
+   "minus60dB": 0.66,
+   "minus90dB": 1.09
+  },
+  "variants": {
+   "today (Freeverb, 57 nodes)": {
+    "msPerAudioSecond": 9.32,
+    "errorDb": "-"
+   },
+   "ConvolverNode, 1 s IR": {
+    "msPerAudioSecond": 15.681,
+    "errorDb": -61.5
+   },
+   "ConvolverNode, 2 s IR": {
+    "msPerAudioSecond": 27.852,
+    "errorDb": -61.5
+   },
+   "ConvolverNode, 3 s IR": {
+    "msPerAudioSecond": 39.515,
+    "errorDb": -61.5
+   }
+  }
+ },
+ "pitchshift": {
+  "noise in, shift 0": 20.975,
+  "noise in, shift +7": 18.501,
+  "silent (connected) input, shift 0": 11.54,
+  "no input connected": 11.471
+ },
+ "baseline_ms": 5.899999618530273,
+ "note": "krate and pitchshift from the first run; convolver from a rerun after fixing the ConvolverNode option (disableNormalization). Effects are the stage 3 classes."
+}

@@ -858,3 +858,67 @@ the end of every run. It still drops out, as expected: the per-pass graph leak (
 all now; only LFO effects have one oscillator each). The stat needs another signal, e.g. counting the GainNodes
 `buildEffectGraph` creates per play, or a hook in `playTrack`. Not changed here; it's debug tooling on
 `audio-playback-perf`.
+
+## 2026-12-03: Effect cost step 6: stage 4 candidates (prototypes only, not in the app)
+
+New page `bench/stage4-bench.html` (results: `bench/results-2026-12-03-stage4.json`). It times each candidate the way
+`effect-bench.html` does (20 copies, 20 s, median of 5), compares its output with today's (stage 3) effect on a
+6 s plucked-chord test signal (error = RMS of the difference relative to today's output), and has listen buttons for
+A/B comparison. **Nobody has listened yet**; the error numbers say how different the waveform is, not whether it's
+audible. Nothing here changes the app.
+
+**A. k-rate automation for LFO-modulated parameters** (`automationRate = "k-rate"`: the LFO value is taken once per
+128-sample block, ~2.9 ms, instead of every sample):
+
+| Effect | a-rate (today) ms/s | k-rate ms/s | saved | error vs today |
+|---|---|---|---|---|
+| PHASER (4 allpass frequencies) | 7.88 | 4.29 | 46% | -30.5 dB |
+| CHORUS, 4 voices (8 delay times) | 3.90 | 3.26 | 16% | -26.8 dB |
+| FLANGER (delay time) | 1.13 | 0.99 | 12% | -13.8 dB |
+
+How it would sound different: the modulation becomes a staircase with 344 steps per second. For PHASER the steps
+are tiny (the default 0.5 Hz LFO moves the filters by a few Hz per block), so it is the most promising: almost half
+of PHASER's cost, and the sweep should sound the same; the error is mostly a small phase lag. Stepping a delay time
+(CHORUS, FLANGER) makes a small jump in the read position every block, which can add a faint buzz/zipper at ~344 Hz
+on sustained sounds, most at high FLANGER_RATE / CHORUS_RATE. FLANGER's -13.8 dB is a large waveform difference for a
+12% saving: not worth it. TREMOLO and RINGMOD weren't tried: they modulate a gain at 4-100 Hz, where a 344 Hz staircase
+is plainly audible.
+
+**B. REVERB as a `ConvolverNode`.** Freeverb is linear and time-invariant while its parameters are constant (checked:
+a shifted impulse gives the same response, -234 dB), and its channels don't mix, so a 2-channel impulse response
+rendered from today's REVERB reproduces it. The response at the default settings falls below -60 dB at 0.66 s and
+-90 dB at 1.09 s.
+
+| Variant | ms/s per copy (offline) | error vs today |
+|---|---|---|
+| today (Freeverb, 40 nodes after stage 3) | 9.32 | - |
+| ConvolverNode, 1 s response | 15.68 | -61.5 dB |
+| ConvolverNode, 2 s response | 27.85 | -61.5 dB |
+| ConvolverNode, 3 s response | 39.52 | -61.5 dB |
+
+Sound: essentially identical at the defaults (-61.5 dB, limited by FFT rounding, not truncation, even at 1 s). But
+offline it's **more expensive**, 1.7x at 1 s, growing with the length. Caveat: in a real-time context Chrome runs the
+later parts of a long convolution on a background thread, so the audio thread's share is smaller than this, which
+an offline render can't show; it needs a real-time test before ruling it out. Other drawbacks: REVERB_TIME and
+REVERB_DAMPFREQ change the response, so automating them would need a set of pre-rendered responses (steps only, no
+smooth ramps), and each distinct setting costs a render (~1 s of offline audio) up front.
+Not tried: Freeverb as one AudioWorklet (see PITCHSHIFT below for why worklets aren't free either).
+
+**C. PITCHSHIFT** (ms/s per copy): noise input, shift 0: 20.98; shift +7: 18.50; silent but connected input: 11.54;
+nothing connected: 11.47.
+
+Notes from `lib/pitchshift/worklet-post.js` and `dsp.c`:
+- A 1024-point phase vocoder with a 128-sample hop (8x overlap): every render quantum does a full forward and inverse
+  1024-point FFT plus ~513 `atan2`/`hypot`/`sin`/`cos`/`fmod`. That's the DSP cost (~9.5 ms/s of the 21).
+- **Shift 0 isn't skipped.** It still runs the vocoder (and adds its latency and smearing). Passing the input straight
+  through at shift 0 would save ~all of it, but it isn't sound-identical (no vocoder latency or smearing), and the
+  switch between the two paths when automation crosses 0 would need a crossfade.
+- **Silence costs ~55% of full price.** About 11.5 ms/s remains with no input at all, so most of that is the per-node
+  AudioWorklet call overhead (crossing into JS and WASM 344 times a second), not the FFTs. Skipping silent blocks
+  would save at most the other ~45%, and changes the vocoder's phase state (not bit-identical, though inaudible).
+- So fewer worklet nodes matters as much as cheaper DSP: one worklet processing all of a project's pitch shifters
+  (several channels per node) would amortize the call overhead. A smaller FFT (512) or hop (256, 4x overlap) would
+  roughly halve the DSP part but changes the sound (worse low-frequency resolution / more phasiness).
+- Bug noticed: `process()` drops shifters with `this.shifters.pop()` when the input's channel count shrinks (e.g. an
+  input becoming silent or disconnected) without calling `destroy()`, so the WASM `malloc`'d state (~10 KB each)
+  leaks every time. Not fixed here.

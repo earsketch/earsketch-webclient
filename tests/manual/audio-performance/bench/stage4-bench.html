@@ -277,7 +277,7 @@ async function runConvolver() {
         return ctx => {
             // Same wet/dry mix as today's MixableEffect at MIX = 0.5; Freeverb's input is 2 channels (explicit).
             const input = new GainNode(ctx, { channelCount: 2, channelCountMode: "explicit" })
-            const convolver = new ConvolverNode(ctx, { normalize: false, buffer: ir })
+            const convolver = new ConvolverNode(ctx, { disableNormalization: true, buffer: ir })
             const wet = new GainNode(ctx, { gain: 0.5 }); const dry = new GainNode(ctx, { gain: 0.5 })
             const output = new GainNode(ctx)
             input.connect(convolver).connect(wet).connect(output)
@@ -288,7 +288,7 @@ async function runConvolver() {
     const rows = []
     const results = { impulseResponse: tail, variants: {} }
     const ref = await renderMusic(today)
-    const variants = { "today (Freeverb, 57 nodes)": today, "ConvolverNode, 1 s IR": conv(1), "ConvolverNode, 2 s IR": conv(2), "ConvolverNode, 3 s IR": conv(3) }
+    const variants = { "today (Freeverb, 40 nodes after stage 3)": today, "ConvolverNode, 1 s IR": conv(1), "ConvolverNode, 2 s IR": conv(2), "ConvolverNode, 3 s IR": conv(3) }
     const listen = {}
     for (const [name, chain] of Object.entries(variants)) {
         const ms = await perCopy((ctx, sum) => {
