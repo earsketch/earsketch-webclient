@@ -968,7 +968,12 @@ const checkType = (name: string, expectedType: string, arg: any) => {
 
 const checkRange = (name: string, arg: number, { min, max }: { min?: number, max?: number }) => {
     if ((min !== undefined && arg < min) || (max !== undefined && arg > max)) {
-        throw new TypeError(`${name} exceeds the allowed range of ${min} to ${max}`)
+        if (min === undefined) {
+            throw new RangeError(`${name} must be at most ${max}`)
+        } else if (max === undefined) {
+            throw new RangeError(`${name} must be at least ${min}`)
+        }
+        throw new RangeError(`${name} must be between ${min} and ${max}`)
     }
 }
 
