@@ -746,3 +746,38 @@ Bench, stage 2 complete (`bench/results-2026-12-03-stage2.json`), ms/s per copy 
 (Node counts are what the bench counts for one copy with only the default parameter set.) REVERB's 31% matches
 experiment 7's estimate (~28%); the cheap effects roughly halve. What's left in the cheap effects is the 5-gain
 wrapper (input, wet, dry, out, plus MIX's wet/dry), which stage 3 slims.
+
+## 2026-12-03: Effect cost step 3: live bypass and mute without clicks
+
+With direct scheduling there is no gate to flip, so DAW bypass goes through `ScheduledParam.setBypass` (step 2a).
+Changes:
+
+- `effects.ts`: new `setEffectBypass(effects, bypassed, fade)`, the player's per-track bypass logic, moved out of
+  `player.setBypassedEffects` so the harness can call it too. A parameter with two names (DISTORTION's DISTO_GAIN is
+  MIX) is now set once (last name wins, as before), instead of being bypassed and un-bypassed in the same call.
+- `ScheduledParam.setBypass(bypass, fade)`: with a fade, ramps linearly from the current value to the target value
+  at `now + fade` (the default, or the automation's value at that time), then continues the automation from there.
+- `Effect.updateBypass(fade)`: bypassing a whole effect (all its automated params bypassed) used to reconnect the
+  input around the effect instantly, which clicks. With a fade, the effect is routed through a small crossfader (two
+  gains, created only for effects toggled while playing) and the effect and its input are crossfaded. Without a
+  fade (building a graph before it plays) it reconnects as before.
+- `player.setBypassedEffects` passes `LIVE_FADE` = 10 ms. `player.setMutedTracks` uses
+  `setTargetAtTime(0 or 1, now, LIVE_FADE / 3)` instead of setting `.value`. It needs no `cancelScheduledValues`, so it
+  can't cancel the track gain's scheduled stop from `clearAudioGraph`.
+
+Harness: the live-toggle cases (toggled at 1.2 s during a ramp, 1.8 s, and 2.6 s) now also run on a smooth input (the
+sines without noise, so a sample-to-sample jump means a click) with and without the 10 ms fade.
+
+- Without a fade they match the reference to rounding (as all non-fade cases do).
+- With the fade, the largest jump within 30 ms of a toggle (reference -> fade): VOLUME 0.127 -> 0.021, FILTER
+  0.187 -> 0.013, COMPRESSOR all 0.664 -> 0.062, PAN 0.231 -> 0.012, BANDPASS 0.190 -> 0.012, EQ3BAND 0.415 ->
+  0.053, PHASER all 0.240 -> 0.013, WAH 0.189 -> 0.012, REVERB all 0.200 -> 0.032, RINGMOD all 0.360 -> 0.034,
+  PITCHSHIFT all 0.343 -> 0.014, CHORUS 1.76 -> 0.82. The signal's own largest step is ~0.012, so most toggles are
+  now click-free.
+- Exception: delay-time parameters. Bypassing DELAY_TIME now glides the delay time over 10 ms, which sweeps the read
+  position quickly (a short pitch blip) instead of jumping (a click): largest jump 0.358 -> 0.449. FLANGER_LENGTH
+  0.196 -> 0.176. Arguably no better than before; a proper fix would crossfade two delay lines, which isn't worth it
+  for a DAW debugging toggle.
+- The faded renders differ from the reference beyond the fade window for effects with memory (DELAY, REVERB,
+  CHORUS, FLANGER, RINGMOD feedback, and PITCHSHIFT, whose phase vocoder carries the difference forever), as
+  expected.

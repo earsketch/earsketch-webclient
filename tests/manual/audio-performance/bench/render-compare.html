@@ -21,6 +21,8 @@
     the original code itself only reproduces to float rounding in graphs with feedback or fanned-in parameters). Cases cover default, set, ramped (automated), mid-song start, DAW-bypassed parameters, and live
     bypass toggles during playback (applied with <code>OfflineAudioContext.suspend</code>, the way the DAW calls
     <code>player.setBypassedEffects</code>).
+    Live-toggle cases run twice: without a fade (must match the reference) and with the player's 10 ms crossfade
+    (differs by design; the "click" columns compare the largest sample-to-sample jump within 30 ms of each toggle).
     Query options: <code>?effects=VOLUME,REVERB</code> (subset), <code>?capture=1</code> (render only the reference and
     print hashes), <code>?seconds=4</code>.
 </p>
@@ -53,8 +55,10 @@ function mulberry32(a) {
         return ((t ^ t >>> 14) >>> 0) / 4294967296
     }
 }
-let input
-function inputBuffer() {
+// `smooth` drops the noise: a click indicator (largest sample-to-sample jump) is only meaningful on a smooth signal.
+const inputs = {}
+function inputBuffer(smooth = false) {
+    let input = inputs[smooth]
     if (!input) {
         const len = RATE * (SECONDS - 1)
         input = new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: RATE })
@@ -64,9 +68,10 @@ function inputBuffer() {
             const f = c === 0 ? 220 : 331
             for (let i = 0; i < len; i++) {
                 const env = Math.min(1, i / 441, (len - i) / 441) // 10 ms fades
-                d[i] = env * (0.25 * Math.sin(2 * Math.PI * f * i / RATE) + 0.15 * (rand() * 2 - 1))
+                d[i] = env * (0.25 * Math.sin(2 * Math.PI * f * i / RATE) + (smooth ? 0 : 0.15 * (rand() * 2 - 1)))
             }
         }
+        inputs[smooth] = input
     }
     return input
 }
@@ -112,6 +117,13 @@ function casesFor(name, Type) {
         name: "live toggle all", automations: all, live: true,
         toggles: [{ time: 1.2, bypassed: every }, { time: 1.8, bypassed: [] }, { time: 2.6, bypassed: every }],
     })
+    // The same with the player's live crossfade (LIVE_FADE in effects.ts): expected to differ from the reference
+    // for ~10 ms after each toggle (and in effect tails after that), but with smaller sample-to-sample jumps.
+    // Both on the smooth input (no noise), so the jump within 30 ms of a toggle shows clicks.
+    for (const c of cases.filter(c => c.live)) {
+        cases.push({ ...c, name: `${c.name}, smooth input`, smooth: true })
+        cases.push({ ...c, name: `${c.name}, smooth input, 10 ms fade`, smooth: true, fade: 0.01 })
+    }
     return cases
 }
 
@@ -134,7 +146,7 @@ async function newContext(worklet) {
 async function render(mod, effectName, c) {
     for (let attempt = 0; ; attempt++) {
         const ctx = await newContext(effectName === "PITCHSHIFT")
-        const src = new AudioBufferSourceNode(ctx, { buffer: inputBuffer() })
+        const src = new AudioBufferSourceNode(ctx, { buffer: inputBuffer(c.smooth) })
         const track = { clips: [], effects: { [effectName]: c.automations } }
         let graph
         try {
@@ -151,7 +163,7 @@ async function render(mod, effectName, c) {
         const applyBypass = mod === cur ? (cur.setEffectBypass ?? refApplyBypass) : refApplyBypass
         for (const toggle of c.toggles ?? []) {
             ctx.suspend(toggle.time).then(() => {
-                applyBypass(graph.effects, toggle.bypassed)
+                applyBypass(graph.effects, toggle.bypassed, c.fade ?? 0)
                 ctx.resume()
             })
         }

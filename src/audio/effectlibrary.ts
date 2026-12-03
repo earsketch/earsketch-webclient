@@ -186,20 +186,58 @@ export class Effect {
         return param
     }
 
-    updateBypass() {
-        // Bypass effect if all automations are bypassed.
-        const allBypassed = [...this.automations].every(p => this.parameters[p].getBypass())
-        try {
-            if (allBypassed) {
-                this.bypass.disconnect(this.out)
-                this.bypassDry.disconnect(this.out)
-                this.input.connect(this.out)
-            } else {
-                this.input.disconnect(this.out)
-                this.bypassDry.connect(this.out)
-                this.bypass.connect(this.out)
+    // The nodes carrying the effect's output, and where they go.
+    private tails() { return [this.bypass, this.bypassDry] }
+    private destinations() { return [this.out] }
+
+    // Nodes connected to the destinations in the current state.
+    private outputNodes(): AudioNode[] {
+        if (this.fader) return [this.fader.wet, this.fader.dry]
+        return this.bypassed ? [this.input] : this.tails()
+    }
+
+    /**
+     * Bypass the whole effect if all its automations are bypassed (the DAW's bypass buttons).
+     * With `fade` (seconds, while playing) it crossfades between the effect and its input instead of switching,
+     * so the toggle doesn't click. Otherwise (building the graph before it plays) it reconnects the input around
+     * the effect.
+     */
+    updateBypass(fade = 0) {
+        const bypass = [...this.automations].every(p => this.parameters[p].getBypass())
+        if (bypass === this.bypassed) return
+        const before = this.outputNodes()
+        this.bypassed = bypass
+        if (fade > 0 && !this.fader) {
+            // From now on, route through a crossfader, starting from the state before this toggle.
+            const wet = new GainNode(this.context, { gain: bypass ? 1 : 0 })
+            const dry = new GainNode(this.context, { gain: bypass ? 0 : 1 })
+            for (const node of this.tails()) node.connect(wet)
+            this.input.connect(dry)
+            this.fader = { wet, dry }
+            this.reconnect(before)
+        }
+        if (this.fader) {
+            const now = this.context.currentTime
+            for (const [gain, to] of [[this.fader.wet.gain, bypass ? 0 : 1], [this.fader.dry.gain, bypass ? 1 : 0]] as const) {
+                const from = gain.value
+                gain.cancelScheduledValues(now)
+                gain.setValueAtTime(from, now)
+                gain.linearRampToValueAtTime(to, now + fade)
             }
-        } catch {}
+        } else {
+            this.reconnect(before)
+        }
+    }
+
+    private bypassed = false
+    private fader?: { wet: GainNode, dry: GainNode }
+
+    // Replace the connections from `before` to the destinations with the current state's output nodes.
+    private reconnect(before: AudioNode[]) {
+        for (const destination of this.destinations()) {
+            for (const node of before) node.disconnect(destination)
+            for (const node of this.outputNodes()) node.connect(destination)
+        }
     }
 }
 

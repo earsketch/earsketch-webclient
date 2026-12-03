@@ -4,6 +4,7 @@ import { ProjectGraph, clearAudioGraph, playTrack } from "./common"
 import context from "./context"
 import { TempoMap } from "../app/tempo"
 import { dbToFloat } from "./utils"
+import { LIVE_FADE, setEffectBypass } from "./effects"
 
 const timers = {
     playStart: 0,
@@ -224,19 +225,16 @@ export function clearPreview() {
 export function setMutedTracks(muted: number[]) {
     mutedTracks = muted
     for (const [i, track] of getProjectTracks()) {
-        track.output.gain.value = muted.includes(i) ? 0 : 1
+        // A short fade instead of a jump, so muting while playing doesn't click. (setTargetAtTime needs no
+        // cancelling, so it can't disturb the gain's scheduled stop from clearAudioGraph.)
+        track.output.gain.setTargetAtTime(muted.includes(i) ? 0 : 1, context.currentTime, LIVE_FADE / 3)
     }
 }
 
 export function setBypassedEffects(bypassed: { [key: number]: string[] }) {
     bypassedEffects = bypassed
     for (const [i, track] of getProjectTracks()) {
-        for (const [name, effect] of Object.entries(track.effects)) {
-            for (const param of effect.automations) {
-                effect.parameters[param].setBypass(bypassed[i]?.includes(`${name}-${param}`))
-            }
-            effect.updateBypass()
-        }
+        setEffectBypass(track.effects, bypassed[i] ?? [], LIVE_FADE)
     }
 }
 
