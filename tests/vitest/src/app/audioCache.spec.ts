@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, it } from "vitest"
 import * as audioCache from "../../../../src/app/audioCache"
 
 const MB = 2 ** 20
+const GB = 2 ** 30
+
+// Size of each test entry in bytes.
+let entrySize = MB
 
 // Only length and numberOfChannels matter to the cache.
-const buffer = (mb = 1) => ({ length: mb * MB / 4, numberOfChannels: 1 }) as AudioBuffer
+const buffer = () => ({ length: entrySize / 4, numberOfChannels: 1 }) as AudioBuffer
 
 // Simulate one run that uses the given keys (creating missing entries).
 function run(...keys: string[]) {
@@ -15,8 +19,17 @@ function run(...keys: string[]) {
     audioCache.endRun()
 }
 
-beforeEach(() => {
+// Pretend to be a 2 GB device and size entries so that 3 of them fit the budget, but not 4.
+function useSmallBudget() {
+    window.localStorage.setItem(audioCache.DEVICE_MEMORY_OVERRIDE_KEY, "2")
     audioCache.reset()
+    entrySize = Math.floor(audioCache.stats().budget / 3.5 / 4) * 4
+}
+
+beforeEach(() => {
+    window.localStorage.removeItem(audioCache.DEVICE_MEMORY_OVERRIDE_KEY)
+    audioCache.reset()
+    entrySize = MB
 })
 
 describe("three strikes", () => {
@@ -69,5 +82,66 @@ describe("three strikes", () => {
     it("never evicts entries used in the current run", () => {
         for (let i = 0; i < 10; i++) run("a")
         expect(audioCache.getClip("a")).toBeDefined()
+    })
+})
+
+describe("budget", () => {
+    it("is sized from device memory with the square-root formula and the RAM/2 cap", () => {
+        expect(audioCache.budgetBytes(2) / GB).toBeCloseTo(0.3 * 1.77 * Math.sqrt(2))
+        expect(audioCache.budgetBytes(32) / GB).toBeCloseTo(0.3 * 1.77 * Math.sqrt(32))
+        expect(audioCache.budgetBytes(0.25) / GB).toBeCloseTo(0.125) // capped at RAM/2
+    })
+
+    it("uses the localStorage override, then navigator.deviceMemory, then the default", () => {
+        expect(audioCache.deviceMemory()).toEqual({ gb: audioCache.DEFAULT_DEVICE_MEMORY_GB, source: "default" })
+        Object.defineProperty(window.navigator, "deviceMemory", { value: 8, configurable: true })
+        expect(audioCache.deviceMemory()).toEqual({ gb: 8, source: "navigator" })
+        window.localStorage.setItem(audioCache.DEVICE_MEMORY_OVERRIDE_KEY, "2")
+        expect(audioCache.deviceMemory()).toEqual({ gb: 2, source: "override" })
+        delete (window.navigator as any).deviceMemory
+    })
+
+    it("evicts least recently used entries past the budget", () => {
+        useSmallBudget()
+        run("a", "b")
+        run("c")
+        run("b") // order of last use: a, c, b
+        run("d") // 4 entries: evict "a"
+        expect(audioCache.stats().entries).toBe(3)
+        expect(audioCache.stats().bytes).toBe(3 * entrySize)
+        run("e") // evict "c"
+        expect(audioCache.getClip("a")).toBeUndefined()
+        expect(audioCache.getClip("c")).toBeUndefined()
+        expect(audioCache.getClip("b")).toBeDefined()
+    })
+
+    it("never evicts the current run's entries, and stops caching once the run alone passes the budget", () => {
+        useSmallBudget()
+        run("old")
+        audioCache.startRun()
+        for (const key of ["a", "b", "c", "d", "e"]) {
+            audioCache.setClip(key, buffer())
+        }
+        const { skipped } = audioCache.endRun()
+        expect(skipped).toBe(2)
+        expect(audioCache.getClip("old")).toBeUndefined()
+        expect(["a", "b", "c"].every(key => audioCache.getClip(key) !== undefined)).toBe(true)
+        expect(audioCache.getClip("d")).toBeUndefined()
+        expect(audioCache.stats().bytes).toBe(3 * entrySize)
+    })
+
+    it("counts cache hits toward the run's share of the budget", () => {
+        useSmallBudget()
+        run("a", "b")
+        audioCache.startRun()
+        audioCache.getClip("a")
+        audioCache.getClip("b")
+        expect(audioCache.setClip("c", buffer())).toBe(true)
+        expect(audioCache.setClip("d", buffer())).toBe(false)
+        expect(audioCache.endRun().skipped).toBe(1)
+        // The next run starts a fresh count.
+        audioCache.startRun()
+        expect(audioCache.setClip("d", buffer())).toBe(true)
+        expect(audioCache.endRun().skipped).toBe(0)
     })
 })

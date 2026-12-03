@@ -652,7 +652,8 @@
       "noimport": " is undefined. Perhaps \"from earsketch import *\" is missing."
     },
     "dawservice": {
-      "effecttrackwarning": "Adding an effect track before the audio track is created"
+      "effecttrackwarning": "Adding an effect track before the audio track is created",
+      "clipCacheFull": "This script made more sliced or time-stretched clips than fit in the memory set aside for them ({{budget}} MB). They still play, but {{count}} of them weren't kept, so they'll be made again on the next run."
     },
     "esaudio": {
       "stringindex": "Beat string index is out of bounds",
