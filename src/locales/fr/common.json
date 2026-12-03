@@ -528,6 +528,8 @@
       "folderConstant": "Constante de dossier",
       "effectConstant": "Constante d'effet",
       "effectParameterConstant": "Constante du paramètre d'effet",
+      "fileDataset": "File Dataset Constant",
+      "imageDataset": "Image Dataset Constant",
       "float": "Flottant",
       "floatOptional": "Float, Optional",
       "array": "Tableau",
@@ -709,10 +711,10 @@
       }
     },
     "importImage": {
-      "description": "Cette fonction récupère une image à partir du Web et la convertit en un tableau/liste en deux dimensions de valeurs d'échelle de gris ou en une liste tridimensionnelle de valeurs de couleur RVB, à l'échelle du nombre spécifié de lignes et de colonnes.",
+      "description": "This function loads one of EarSketch's built-in image datasets and converts it into a two-dimensional array/list of grayscale values or a three-dimensional list of RGB color values, scaled to the specified number of rows and columns.",
       "parameters": {
-        "url": {
-          "description": "L'URL où se trouve l'image"
+        "image": {
+          "description": "An image dataset constant. The built-in image datasets are:<br><br><code>IMAGE_STARRY_NIGHT</code><br>Van Gogh's painting <i>The Starry Night</i><br><br><code>IMAGE_GREAT_WAVE</code><br>Hokusai's print <i>The Great Wave off Kanagawa</i><br><br><code>IMAGE_HUBBLE_PILLARS</code><br>The Hubble Space Telescope's \"Pillars of Creation\"<br><br><code>IMAGE_EARTH</code><br>Earth photographed from Apollo 17<br><br><code>IMAGE_MANDELBROT</code><br>The Mandelbrot set fractal<br><br><code>IMAGE_RAINBOW</code><br>A rainbow color gradient<br><br>Note: an image URL is still supported for older scripts, but it may not load, because many websites don't allow their images to be loaded by other sites."
         },
         "nRows": {
           "description": "Le nombre de lignes de données de pixels à renvoyer (l'image sera redimensionnée pour correspondre à ce nombre de lignes)"
@@ -729,23 +731,23 @@
         "description": "Liste multidimensionnelle d'entiers (0-255) représentant des pixels."
       },
       "example": {
-        "python": "# Turn an image into a 10x10 grayscale list\nurl = \"https://cdn.pixabay.com/photo/2012/04/05/01/17/ear-25595_640.png\"\npixelData = importImage(url, 10, 10, False)",
-        "javascript": "// Turn an image into a 10x10 grayscale list\nvar url = \"https://cdn.pixabay.com/photo/2012/04/05/01/17/ear-25595_640.png\";\nvar pixelData = importImage(url, 10, 10, false);"
+        "python": "# Turn a painting into a small grayscale list and print it\npixelData = importImage(IMAGE_STARRY_NIGHT, 10, 2, False)\nprint(pixelData)",
+        "javascript": "// Turn a painting into a small grayscale list and print it\nvar pixelData = importImage(IMAGE_STARRY_NIGHT, 10, 2, false);\nprintln(pixelData);"
       }
     },
     "importFile": {
-      "description": "Cette fonction récupère un fichier à partir du Web et renvoie son contenu sous la forme d'une chaîne de caractères.",
+      "description": "This function loads one of EarSketch's built-in file datasets and returns its contents as a string.",
       "parameters": {
-        "url": {
-          "description": "L'URL où se trouve le fichier"
+        "file": {
+          "description": "A file dataset constant. The built-in file datasets are:<br><br><code>FILE_HUMAN_DNA</code><br>The DNA sequence of the human hemoglobin gene <i>HBB</i>, as letters A, C, G, T<br><br><code>FILE_WEATHER_LOG</code><br>Daily weather measurements from Atlanta, March-April 2024, CSV<br><br><code>FILE_EARTHQUAKES</code><br>Every magnitude 6.5+ earthquake in 2024, CSV<br><br><code>FILE_LEAD_SHEET</code><br>A song \"lead sheet\" with sounds, key, tempo, and rhythm, JSON<br><br><code>FILE_BOMBA_PIANO</code><br>The notes of the EarSketch sound IRCA_BOMBA_YUBA_1_PIANO, with each note's pitch and position in measures, JSON<br><br><code>FILE_MELODY</code><br>The melody of Beethoven's \"Ode to Joy\" as MIDI notes and beats, CSV<br><br><code>FILE_PI_DIGITS</code><br>The first 1001 digits of pi<br><br><code>FILE_POEM</code><br>Emily Dickinson's poem \"'Hope' is the thing with feathers\"<br><br>Note: a file URL is still supported for older scripts, but it may not load, because many websites don't allow their files to be loaded by other sites."
         }
       },
       "returns": {
         "description": "Contenu du fichier sous forme de chaîne de caractères."
       },
       "example": {
-        "python": "# Load a file via URL\nfileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\")",
-        "javascript": "// Load a file via URL\nvar fileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\");"
+        "python": "# Load a strand of human DNA and count how many times each base appears\ndna = importFile(FILE_HUMAN_DNA)\nprint(dna.count(\"A\"), dna.count(\"C\"), dna.count(\"G\"), dna.count(\"T\"))",
+        "javascript": "// Load a strand of human DNA and print its first 12 bases\nvar dna = importFile(FILE_HUMAN_DNA);\nprintln(dna.substring(0, 12));"
       }
     },
     "init": {
