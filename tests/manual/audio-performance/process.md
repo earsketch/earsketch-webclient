@@ -672,3 +672,25 @@ VOLUME's GAIN uses it (BYPASS still uses `makeParam` for now).
 
 - Harness (VOLUME, DISTORTION): max diff 6e-8 (1 ulp; -112 to -153 dB), including the live toggles during a ramp.
 - Bench: VOLUME 0.78 -> **0.60 ms/s**, 12 -> 9 nodes.
+
+## 2026-12-03: Effect cost step 2b: plain values for the wrappers and the single-target effects
+
+`ScheduledParam` now also drives BYPASS (dry = BYPASS, wet = 1 - BYPASS, no inverter), MIX (wet = MIX,
+dry = 1 - MIX, no inverter), PAN's LEFT_RIGHT (left = 0.5 - 0.5x, right = 0.5 + 0.5x, no pre-pan gains), and every
+parameter of DELAY, FILTER, COMPRESSOR, EQ3BAND, WAH and PITCHSHIFT (DISTORTION's only parameter is MIX).
+
+Harness (all 260 cases): every effect within 1-2 ulp of the reference (max diff <= 6.6e-7, -112 dB or lower), or within
+the reference's own noise floor (CHORUS, FLANGER, PHASER), **except COMPRESSOR**: max diff 4.9e-3 at the default
+setting, 8.9e-3 with a threshold ramp (-49 to -62 dB error). Isolated in a single `DynamicsCompressorNode`: it isn't
+the automation, it's COMPRESSOR_RATIO. With the old code its intrinsic `.value` was 0 and the 10 arrived as a signal;
+Chrome's compressor evidently uses the intrinsic value for part of its gain curve, because intrinsic 0 + signal 10
+renders differently from `.value = 10` while intrinsic 5 + signal 5 renders identically to `.value = 10`.
+So the old COMPRESSOR was subtly off from the specified ratio (about 0.1% in level on the test signal), and the new
+one is what the spec describes. Accepted as a justified difference: it can't be reproduced without keeping a signal
+on the ratio, and it is ~50 dB below the signal.
+
+Bench (all effects, ms/s per copy, before -> now): VOLUME 0.78 -> 0.37, PAN 1.11 -> 0.54, DISTORTION 1.38 -> 0.82,
+DELAY 1.80 -> 0.90, WAH 2.04 -> 1.09, FILTER 2.14 -> 1.10, BANDPASS 2.24 -> 1.68, COMPRESSOR 2.43 -> 1.86,
+TREMOLO 2.52 -> 1.96, RINGMOD 2.57 -> 2.00, FLANGER 2.89 -> 2.30, EQ3BAND 4.25 -> 2.30, CHORUS 8.08 -> 6.52,
+PHASER 9.86 -> 8.89, REVERB 13.34 -> 11.79, PITCHSHIFT 19.02 -> 17.44. Every effect gains from the wrappers
+(BYPASS and MIX were 6 always-running sources plus 2 inverters per mixable effect).

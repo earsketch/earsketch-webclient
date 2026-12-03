@@ -183,14 +183,13 @@ export class Effect {
         this.out = new GainNode(context)
         this.bypass = new GainNode(context)
         this.bypassDry = new GainNode(context, { gain: 1 })
-        const inverter = new GainNode(context, { gain: -1 })
-        inverter.connect(this.bypass.gain) // wetGain = 1 - dryGain
         this.input.connect(this.bypassDry)
         this.bypassDry.connect(this.out)
         this.bypass.connect(this.out)
         this.output = this.bypass // ...and they connect their internal nodes to this.
 
-        this.setupParam("BYPASS", this.bypassDry.gain, inverter)
+        // dry = BYPASS, wet = 1 - BYPASS
+        this.setupScheduledParam("BYPASS", this.bypassDry.gain, { param: this.bypass.gain, scale: -1, offset: 1 })
     }
 
     connect(target: AudioNode) { this.out.connect(target) }
@@ -240,14 +239,13 @@ class MixableEffect extends Effect {
         super(context)
         const wetLevel = new GainNode(context)
         const dryLevel = new GainNode(context, { gain: 1 })
-        const inverter = new GainNode(context, { gain: -1 })
-        inverter.connect(dryLevel.gain) // dryGain = 1 - wetGain
         this.input.connect(dryLevel)
         dryLevel.connect(this.output)
         wetLevel.connect(this.output)
         this.output = wetLevel // for subclasses
 
-        this.setupParam("MIX", wetLevel.gain, inverter)
+        // wet = MIX, dry = 1 - MIX
+        this.setupScheduledParam("MIX", wetLevel.gain, { param: dryLevel.gain, scale: -1, offset: 1 })
     }
 }
 
@@ -283,8 +281,8 @@ export class DelayEffect extends MixableEffect {
         delay.connect(this.output)
         feedback.connect(delay)
 
-        this.setupParam("DELAY_TIME", delay.delayTime)
-        this.setupParam("DELAY_FEEDBACK", feedback.gain)
+        this.setupScheduledParam("DELAY_TIME", delay.delayTime)
+        this.setupScheduledParam("DELAY_FEEDBACK", feedback.gain)
     }
 }
 
@@ -302,8 +300,8 @@ export class FilterEffect extends MixableEffect {
         this.input.connect(filter)
         filter.connect(this.output)
 
-        this.setupParam("FILTER_FREQ", filter.frequency)
-        this.setupParam("FILTER_RESONANCE", filter.Q)
+        this.setupScheduledParam("FILTER_FREQ", filter.frequency)
+        this.setupScheduledParam("FILTER_RESONANCE", filter.Q)
     }
 }
 
@@ -321,8 +319,8 @@ export class CompressorEffect extends Effect {
         this.input.connect(compressor)
         compressor.connect(this.output)
 
-        this.setupParam("COMPRESSOR_RATIO", compressor.ratio)
-        this.setupParam("COMPRESSOR_THRESHOLD", compressor.threshold)
+        this.setupScheduledParam("COMPRESSOR_RATIO", compressor.ratio)
+        this.setupScheduledParam("COMPRESSOR_THRESHOLD", compressor.threshold)
     }
 }
 
@@ -340,10 +338,6 @@ export class PanEffect extends Effect {
         super(context)
         const panLeft = new GainNode(context, { gain: 0.5 })
         const panRight = new GainNode(context, { gain: 0.5 })
-        const prePanLeft = new GainNode(context, { gain: -0.5 })
-        const prePanRight = new GainNode(context, { gain: 0.5 })
-        prePanLeft.connect(panLeft.gain)
-        prePanRight.connect(panRight.gain)
         // const splitter = context.createChannelSplitter(2)
         const merger = new ChannelMergerNode(context, { numberOfInputs: 2 })
         // this.input.connect(node.splitter)
@@ -355,7 +349,8 @@ export class PanEffect extends Effect {
         panRight.connect(merger, 0, 1)
         merger.connect(this.output)
 
-        this.setupParam("LEFT_RIGHT", prePanLeft, prePanRight)
+        // left = 0.5 - 0.5 * LEFT_RIGHT, right = 0.5 + 0.5 * LEFT_RIGHT
+        this.setupScheduledParam("LEFT_RIGHT", { param: panLeft.gain, scale: -0.5, offset: 0.5 }, { param: panRight.gain, scale: 0.5, offset: 0.5 })
     }
 }
 
@@ -402,12 +397,12 @@ export class Eq3BandEffect extends MixableEffect {
         midpeak.connect(highshelf)
         highshelf.connect(this.output)
 
-        this.setupParam("EQ3BAND_LOWGAIN", lowshelf.gain)
-        this.setupParam("EQ3BAND_LOWFREQ", lowshelf.frequency)
-        this.setupParam("EQ3BAND_MIDGAIN", midpeak.gain)
-        this.setupParam("EQ3BAND_MIDFREQ", midpeak.frequency)
-        this.setupParam("EQ3BAND_HIGHGAIN", highshelf.gain)
-        this.setupParam("EQ3BAND_HIGHFREQ", highshelf.frequency)
+        this.setupScheduledParam("EQ3BAND_LOWGAIN", lowshelf.gain)
+        this.setupScheduledParam("EQ3BAND_LOWFREQ", lowshelf.frequency)
+        this.setupScheduledParam("EQ3BAND_MIDGAIN", midpeak.gain)
+        this.setupScheduledParam("EQ3BAND_MIDFREQ", midpeak.frequency)
+        this.setupScheduledParam("EQ3BAND_HIGHGAIN", highshelf.gain)
+        this.setupScheduledParam("EQ3BAND_HIGHFREQ", highshelf.frequency)
     }
 }
 
@@ -612,7 +607,7 @@ export class PitchshiftEffect extends MixableEffect {
         this.input.connect(this.shifter)
         this.shifter.connect(this.output)
 
-        this.setupParam("PITCHSHIFT_SHIFT", this.shifter.parameters.get("shift")!)
+        this.setupScheduledParam("PITCHSHIFT_SHIFT", this.shifter.parameters.get("shift")!)
     }
 
     override destroy() {
@@ -676,7 +671,7 @@ export class WahEffect extends MixableEffect {
         this.input.connect(bandpass)
         bandpass.connect(this.output)
 
-        this.setupParam("WAH_POSITION", bandpass.frequency)
+        this.setupScheduledParam("WAH_POSITION", bandpass.frequency)
     }
 }
 
