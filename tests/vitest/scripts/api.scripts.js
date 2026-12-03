@@ -116,6 +116,37 @@ export const API_SCRIPTS = {
         "println(fileData);\n" +
         "finish();\n",
 
+    "importFileDataset.py": "from earsketch import * \n" +
+        "dna = importFile(FILE_HUMAN_DNA)\n" +
+        "print(dna[:12])\n",
+
+    "importFileDataset.js": "var dna = importFile(FILE_HUMAN_DNA);\n" +
+        "println(dna.substring(0, 12));\n",
+
+    "importImageDataset.py": "from earsketch import * \n" +
+        "pixelData = importImage(IMAGE_STARRY_NIGHT, 4, 3)\n" +
+        "print(len(pixelData))\n" +
+        "print(len(pixelData[0]))\n",
+
+    "importImageDataset.js": "var pixelData = importImage(IMAGE_STARRY_NIGHT, 4, 3);\n" +
+        "println(pixelData.length);\n" +
+        "println(pixelData[0].length);\n",
+
+    "importFileUnknownDataset.py": "from earsketch import * \n" +
+        'importFile("FILE_NOT_A_DATASET")\n',
+
+    "importFileUnknownDataset.js": 'importFile("FILE_NOT_A_DATASET");\n',
+
+    "importFileImageDataset.py": "from earsketch import * \n" +
+        "importFile(IMAGE_MANDELBROT)\n",
+
+    "importFileImageDataset.js": "importFile(IMAGE_MANDELBROT);\n",
+
+    "importImageFileDataset.py": "from earsketch import * \n" +
+        "importImage(FILE_POEM, 2, 2)\n",
+
+    "importImageFileDataset.js": "importImage(FILE_POEM, 2, 2);\n",
+
     "insertMedia1.py": "from earsketch import * \n" +
         "init() \n" +
         "setTempo(120) \n" +

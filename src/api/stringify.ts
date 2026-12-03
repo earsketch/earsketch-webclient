@@ -10,7 +10,7 @@ export async function stringifyFile(url: string): Promise<string> {
     return response.text()
 }
 
-// Fetch an image from the web, scale it to `width` x `height` (nearest-neighbor), and return its pixels as
+// Fetch an image, scale it to `width` x `height` (nearest-neighbor), and return its pixels as
 // a list of `height` rows, each containing `width` grayscale luminosity values (0-255), or [R, G, B] triples if `rgb` is true.
 export async function stringifyImage(url: string, width: number, height: number, rgb: boolean): Promise<number[][] | number[][][]> {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
@@ -31,7 +31,7 @@ export async function stringifyImage(url: string, width: number, height: number,
     ctx.imageSmoothingEnabled = false
     ctx.drawImage(bitmap, 0, 0, width, height)
     bitmap.close()
-    const { data } = ctx.getImageData(0, 0, width, height)
+    const data = ctx.getImageData(0, 0, width, height).data
 
     const rows = []
     for (let y = 0; y < height; y++) {

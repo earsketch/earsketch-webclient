@@ -102,6 +102,14 @@ describe("API function tests", () => {
         afterEach(() => vi.restoreAllMocks())
         testPythonAndJavaScript("importFile", [IMPORT_FILE_FIXTURE])
     })
+    describe("importFile and importImage datasets", () => {
+        testPythonAndJavaScript("importFileDataset", ["ATGGTGCATCTG"], false)
+        // nRows is the width and nCols the height, for compatibility with the old server endpoint.
+        testPythonAndJavaScript("importImageDataset", [3, 4], false)
+        testPythonAndJavaScriptError("importFileUnknownDataset", "Unknown file dataset FILE_NOT_A_DATASET")
+        testPythonAndJavaScriptError("importFileImageDataset", "IMAGE_MANDELBROT is not a file dataset. Use importImage() instead")
+        testPythonAndJavaScriptError("importImageFileDataset", "FILE_POEM is not an image dataset. Use importFile() instead")
+    })
     testPythonAndJavaScript("insertMedia1")
     testPythonAndJavaScript("insertMedia2")
     testPythonAndJavaScript("insertMediaSection")
