@@ -18,7 +18,7 @@
     the render. Each case puts <i>N</i> copies in parallel behind one stereo noise source, subtracts a
     source-only baseline, and divides by <i>N</i>. The result is render-thread time per second of audio for one copy.
     Run it from the dev server: <code>/tests/manual/audio-performance/bench/effect-bench.html</code>.
-    Query options: <code>?n=20&amp;seconds=20&amp;reps=5&amp;nodes=1&amp;effects=1</code>.
+    Query options: <code>?n=20&amp;seconds=20&amp;reps=5&amp;nodes=1&amp;effects=1&amp;only=VOLUME,REVERB</code>.
 </p>
 <button id="run">Run</button>
 <pre id="status"></pre>
@@ -44,6 +44,7 @@ const SECONDS = +(q.get("seconds") ?? 20)  // rendered audio per case
 const REPS = +(q.get("reps") ?? 5)         // timed renders per case (median is reported)
 const RUN_NODES = q.get("nodes") !== "0"
 const RUN_EFFECTS = q.get("effects") !== "0"
+const ONLY = q.get("only")?.split(",")      // e.g. only=VOLUME,REVERB: a subset of the effects
 const RATE = 44100
 
 const status = document.getElementById("status")
@@ -162,7 +163,7 @@ const NODE_CASES = {
     },
 }
 
-const EFFECT_CASES = Object.fromEntries(Object.entries(EFFECTS).map(([name, Type]) =>
+const EFFECT_CASES = Object.fromEntries(Object.entries(EFFECTS).filter(([name]) => !ONLY || ONLY.includes(name)).map(([name, Type]) =>
     [name, (ctx, src, sum) => { for (let i = 0; i < N; i++) { const fx = buildEffect(ctx, Type); src.connect(fx.input); fx.connect(sum) } }]))
 
 // Count nodes created per copy by wrapping the AudioNode constructors used in effectlibrary.ts.

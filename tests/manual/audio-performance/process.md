@@ -611,3 +611,64 @@ Listening files (scratchpad, not committed): the 4-sound mix through the live pa
   3. Give the mix headroom, e.g. a mix gain of 1/sqrt(N tracks) or a fixed -6 dB. Simpler, but it makes
      single-track scripts quieter, and stacked identical sounds still clip.
   4. Show a clip indicator or meter in the DAW so students can see why it sounds bad.
+
+## 2026-12-03: Effect cost (fix-plan item 6), step 1: render comparison harness and baselines
+
+Branch `fix-effect-cost` (worktree `../earsketch-webclient-effect-cost`, dev server :8894, `playwright-cli` session
+`claude-earsketch-effectcost`). Plan: `plan-effect-cost.md`.
+
+**Harness: `bench/render-compare.html`.** Renders every effect through `buildEffectGraph` in OfflineAudioContexts,
+once with a frozen copy of the original code (`bench/reference/effects.ts` and `bench/reference/effectlibrary.ts`,
+copied from commit 5d162f06 with only the import paths changed) and once with the current `src/audio/effects.ts`.
+260 cases: for each of the 16 effects, the default param set to its default; every parameter set to a non-default
+value; every parameter ramped (linear ramp from 1 s to 2.5 s, then a step at 3 s); all parameters set with the
+default param and MIX ramped; the same starting mid-song at 1.5 s (the interpolation branch); with a BYPASS ramp; with
+the default param bypassed in the DAW; with every param bypassed (the effect itself is bypassed); and two live-bypass
+cases toggled while rendering (`OfflineAudioContext.suspend`, then the player's per-track bypass logic), one during
+a ramp. Input: 3 s of deterministic stereo signal (different sines per channel plus seeded noise), 4 s rendered.
+
+It reports the max absolute sample difference, the difference's RMS relative to the signal (dB), and the reference
+rendered against itself. **The original code is not bit-reproducible in Chrome**: graphs where several signals are
+summed into one AudioParam (constant sources plus an LFO) sum them in a varying order. Measured noise floor of the
+reference against itself: CHORUS up to 7.6e-3 max (-67.6 dB), FLANGER 2.4e-3 (-65.8 dB), PHASER 2.5e-5, REVERB
+2.4e-7, BANDPASS 9.5e-8, all others exactly 0. CHORUS and FLANGER are large because a 1-ulp change in a modulated
+delay time moves the read position of a float32 delay line by ~0.004 samples, which on noise input is ~1e-3. So for
+those two, "matches" means "within the reference's own noise floor".
+
+`render-reference-2026-12-03.json` is the reference captured with `?capture=1` before any change: a hash and a
+200 ms level profile per case. Every later run checks the frozen copy still renders the same (260/260 so far).
+
+**Benchmark before** (`bench/effect-bench.html?nodes=0`, N = 20, 20 s, median of 5; `bench/results-2026-12-03-before.json`):
+same as experiment 9 within ~10% (REVERB 13.3 ms/s, PITCHSHIFT 19.0, PHASER 9.9, CHORUS 8.1, VOLUME 0.78).
+
+**Real-time before** (app on :8894, fresh reload per measurement, `stress.py EFFECT="REVERB"`, single play, no loop,
+underruns over 5 s from `AudioContext.playbackStats`, cross-checked against the Debug panel's Audio stat):
+
+| TRACKS | 30 | 40 | 50 | 55 | 60 | 70 |
+|---|---|---|---|---|---|---|
+| underruns/s | 0, 0 | 0, 0 | 0, 0 | 2.2 | 187, 185 (Silent) | 186 (Silent) |
+
+So the limit is ~50-55 reverb tracks on this Mac today (experiment 2a: between 40 and 60). `leak_demo.py` with loop
+on went Silent within 20 s at 8, 10 and 12 tracks; that benchmark is dominated by the leak (fix-plan item 2, other
+branch), and other agents were loading the machine, so `stress.py` single play is the comparison used below.
+
+Note: the measurement needs an open script tab. A fresh profile shows the welcome dialog and no script, and Run
+silently does nothing then (my first sweep "passed" 80 tracks that way); create a script once (Skip, Scripts,
+New script), and it persists across reloads.
+
+## 2026-12-03: Effect cost step 2a: plain values for VOLUME
+
+New `ScheduledParam` in `effectlibrary.ts` (implements the same `WrappedAudioParam` interface as `makeParam`):
+
+- Writes the value straight to its target AudioParams. Each target is `{ param, scale, offset }`, so one parameter
+  can drive `1 - value` on a dry gain (no inverter node) or the two pan gains.
+- Unautomated: `param.value = default`. Automated: the same `setValueAtTime` / `linearRampToValueAtTime` calls the
+  automation source got, on the real AudioParam(s), with the value instead of `value - default`.
+- Keeps the scheduled events. DAW bypass: `cancelScheduledValues(now)` and set the default; un-bypass:
+  `cancelScheduledValues(now)`, set the automation's value at `now` (computed in JS with Web Audio's step/ramp
+  rules), then re-apply the remaining events, so a ramp in progress continues along the same line.
+
+VOLUME's GAIN uses it (BYPASS still uses `makeParam` for now).
+
+- Harness (VOLUME, DISTORTION): max diff 6e-8 (1 ulp; -112 to -153 dB), including the live toggles during a ramp.
+- Bench: VOLUME 0.78 -> **0.60 ms/s**, 12 -> 9 nodes.

@@ -13,11 +13,127 @@ const linearScale = (min: number, max: number) =>
 const millisecondsToSeconds = (ms: number) => ms / 1000
 const percentToFraction = (percent: number) => percent / 100
 
-interface WrappedAudioParam {
+export interface WrappedAudioParam {
     setValueAtTime(value: number, time: number): void
     linearRampToValueAtTime(value: number, time: number): void
-    setBypass(bypass: boolean): void
+    /** DAW per-parameter bypass: fall back to the default value. `fade` (seconds) avoids a click while playing. */
+    setBypass(bypass: boolean, fade?: number): void
     getBypass(): boolean
+}
+
+/** Where a parameter's value is written: `param` gets `offset + scale * value`. */
+export interface ParamTarget {
+    param: AudioParam
+    scale: number
+    offset: number
+}
+
+interface ParamEvent {
+    ramp: boolean
+    value: number
+    time: number
+}
+
+const toTarget = (target: AudioParam | ParamTarget) =>
+    target instanceof AudioParam ? { param: target, scale: 1, offset: 0 } : target
+
+// An effect parameter, written straight to its target AudioParams: `.value` while unautomated, and the script's
+// automation is scheduled on them directly, so nothing runs on the audio thread except while a ramp is in progress.
+// (This replaces two always-running ConstantSourceNodes and a gate gain per parameter.)
+// The events are kept, so the DAW's per-parameter bypass can cancel them (falling back to the default) and
+// re-apply them from the current time.
+export class ScheduledParam implements WrappedAudioParam {
+    private events: ParamEvent[] = []
+    private targets: ParamTarget[] = []
+    private bypassed = false
+
+    constructor(private context: BaseAudioContext, readonly defaultValue: number,
+        targets: (AudioParam | ParamTarget)[], private beforeFirstEvent?: () => void) {
+        for (const target of targets) this.addTarget(target)
+    }
+
+    /** Write this parameter to another AudioParam too, including any automation already scheduled. */
+    addTarget(target: AudioParam | ParamTarget) {
+        const t = toTarget(target)
+        this.targets.push(t)
+        t.param.value = t.offset + t.scale * this.defaultValue
+        if (!this.bypassed) {
+            for (const event of this.events) this.apply(t, event)
+        }
+    }
+
+    setValueAtTime(value: number, time: number) {
+        this.schedule({ ramp: false, value, time })
+    }
+
+    linearRampToValueAtTime(value: number, time: number) {
+        this.schedule({ ramp: true, value, time })
+    }
+
+    private schedule(event: ParamEvent) {
+        if (this.events.length === 0 && this.beforeFirstEvent) {
+            this.beforeFirstEvent()
+            this.beforeFirstEvent = undefined
+        }
+        this.events.push(event)
+        if (!this.bypassed) {
+            for (const t of this.targets) this.apply(t, event)
+        }
+    }
+
+    private apply(t: ParamTarget, { ramp, value, time }: ParamEvent) {
+        const v = t.offset + t.scale * value
+        if (ramp) {
+            t.param.linearRampToValueAtTime(v, time)
+        } else {
+            t.param.setValueAtTime(v, time)
+        }
+    }
+
+    /** The automation's value at `time`, following Web Audio's rules for steps and linear ramps. */
+    private valueAt(time: number) {
+        // Web Audio keeps events sorted by time (stable for equal times).
+        const events = this.events.map((e, i) => ({ ...e, i })).sort((a, b) => a.time - b.time || a.i - b.i)
+        let prev = { time: 0, value: this.defaultValue }
+        for (const event of events) {
+            if (event.time <= time) {
+                prev = event
+            } else {
+                if (event.ramp) {
+                    return prev.value + (event.value - prev.value) * (time - prev.time) / (event.time - prev.time)
+                }
+                break
+            }
+        }
+        return prev.value
+    }
+
+    setBypass(bypass: boolean, fade = 0) {
+        if (bypass === this.bypassed) return
+        this.bypassed = bypass
+        // Never automated: the value is the default either way.
+        if (this.events.length === 0) return
+        const now = this.context.currentTime
+        const from = bypass ? this.valueAt(now) : this.defaultValue
+        const end = now + fade
+        const to = bypass ? this.defaultValue : this.valueAt(end)
+        const rest = bypass ? [] : this.events.filter(e => e.time > end)
+        for (const t of this.targets) {
+            t.param.cancelScheduledValues(now)
+            if (fade > 0) {
+                t.param.setValueAtTime(t.offset + t.scale * from, now)
+                t.param.linearRampToValueAtTime(t.offset + t.scale * to, end)
+            } else {
+                t.param.setValueAtTime(t.offset + t.scale * to, now)
+            }
+            // A ramp in progress continues from here along the same line.
+            for (const event of rest) this.apply(t, event)
+        }
+    }
+
+    getBypass() {
+        return this.bypassed
+    }
 }
 
 function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (AudioParam | AudioNode)[]) {
@@ -91,6 +207,15 @@ export class Effect {
         this.parameters[name] = makeParam(this.context, defaultValue, controls)
     }
 
+    /** Set up a parameter that writes its value straight to `targets` (see ScheduledParam). */
+    setupScheduledParam(name: string, ...targets: (AudioParam | ParamTarget)[]) {
+        const effectType = this.constructor as typeof Effect
+        const defaultValue = effectType.scale(name, effectType.PARAMETERS[name].default)
+        const param = new ScheduledParam(this.context, defaultValue, targets)
+        this.parameters[name] = param
+        return param
+    }
+
     updateBypass() {
         // Bypass effect if all automations are bypassed.
         const allBypassed = [...this.automations].every(p => this.parameters[p].getBypass())
@@ -136,7 +261,7 @@ export class VolumeEffect extends Effect {
         this.input.connect(volume)
         volume.connect(this.output)
 
-        this.setupParam("GAIN", volume.gain)
+        this.setupScheduledParam("GAIN", volume.gain)
     }
 }
 
