@@ -802,9 +802,9 @@ inverter and 3 parameter nodes). Now:
   for every mixable effect except DELAY and DISTORTION, the dry gain is created only if MIX is automated.
 - VOLUME is one gain node (input = output, gain = GAIN). If BYPASS is automated it splits into input -> volume ->
   wet (+ dry), moving GAIN's schedule to the new node, because BYPASS needs the signal before the volume.
-- PAN: kept the gain/merger pan, not a `StereoPannerNode`: today's pan is linear on a mono downmix
-  (left = 0.5(L+R)/2... i.e. each side gets (L+R)/2 x (0.5 -/+ 0.5x)), StereoPanner is equal-power and keeps the
-  channels, so it would change the sound.
+- PAN: kept the gain/merger pan, not a `StereoPannerNode`. Today's pan downmixes to mono and pans linearly (each
+  side gets (L + R) / 2 x (0.5 -/+ 0.5 x LEFT_RIGHT)); StereoPanner is equal-power and keeps stereo input's channels,
+  so it would change the sound.
 
 Harness (all 324 cases; ignoring the 10 ms fade cases, which differ by design): unchanged from stage 2, every effect
 at float rounding or within the reference's own noise floor, except COMPRESSOR's ratio difference (step 2b).
@@ -834,3 +834,27 @@ Bench (`bench/results-2026-12-03-stage3.json`), ms/s per copy, and nodes per cop
 | VOLUME | 0.78 | 0.38 | 0.06 | 92% | 12 -> 1 |
 
 Live bypass and mute re-checked in the app after this change (same procedure as step 3): working, no errors, 0 underruns.
+
+## 2026-12-03: Effect cost step 5: real-time playback after stages 2 and 3
+
+Same procedure as the "before" measurements in step 1 (fresh reload, `stress.py EFFECT="REVERB"`, single play,
+underruns/s over 5 s; two runs per size):
+
+| TRACKS | 50 | 55 | 60 | 70 | 80 | 90 |
+|---|---|---|---|---|---|---|
+| before | 0, 0 | 2.2 | 187, 185 (Silent) | 186 (Silent) | | |
+| after | | 0, 0 | 10, 32 (Crackling) | 187, 79 | 186, 187 (Silent) | 187, 187 (Silent) |
+
+The highest clean count went from ~50 to ~55, and the first silent count from 60 to 70-80. That's in line with
+REVERB's 33% lower cost in the bench (~1.33x the copies), if not quite all of it: real time also pays for clip
+sources, the track gains and the mix, and other agents were loading this machine during both sweeps.
+
+`leak_demo.py`, loop on, underrun fraction over 20 s (before -> after): 8 tracks 0.77 -> 0.28, 10 tracks 0.21 ->
+0.15, 12 tracks 0.89 -> 0.05, 15 tracks -> 0.28. Before, every size ended Silent; after, the Debug panel read OK at
+the end of every run. It still drops out, as expected: the per-pass graph leak (fix-plan item 2) is on another branch.
+
+**Debug panel side effect:** "Effect graphs running" now reads 0. It counts graphs by grouping the
+`ConstantSourceNode`s started in the same task, and effects no longer start any (REVERB and VOLUME have no sources at
+all now; only LFO effects have one oscillator each). The stat needs another signal, e.g. counting the GainNodes
+`buildEffectGraph` creates per play, or a hook in `playTrack`. Not changed here; it's debug tooling on
+`audio-playback-perf`.
