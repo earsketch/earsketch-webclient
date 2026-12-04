@@ -119,16 +119,16 @@ export function scheduleAutomation(
             }
 
             let lastShape = prevPoint.shape
-            let value = prevPoint.value
+            // Scale values from the ranges the user passes into the API to the ranges our Web Audio nodes expect.
+            let lastValue = EffectType.scale(parameter, prevPoint.value)
             if (lastShape === "linear" && nextPoint !== undefined) {
-                // Interpolate between previous point and next point.
+                // Interpolate between previous point and next point, in scaled units: Web Audio ramps linearly in
+                // those (e.g. in gain, not dB), so this is the value the ramp passes through at `startTime`.
                 const prevTime = tempoMap.measureToTime(prevPoint.measure)
                 const nextTime = tempoMap.measureToTime(nextPoint.measure)
                 const frac = (startTime - prevTime) / (nextTime - prevTime)
-                value = prevPoint.value + frac * (nextPoint.value - prevPoint.value)
+                lastValue += frac * (EffectType.scale(parameter, nextPoint.value) - lastValue)
             }
-            // Scale values from the ranges the user passes into the API to the ranges our Web Audio nodes expect.
-            let lastValue = EffectType.scale(parameter, value)
             let lastTime = waStartTime
             param.setValueAtTime(lastValue, waStartTime)
 
