@@ -160,3 +160,11 @@ es_loopcheck() {
     code=$(grep -v '^//' "$DIR/loop_check.js")
     pw --raw eval "($code)(${1:-{\}})"
 }
+
+# Timed live changes while looping (see loop_scenario.js):
+# es_scenario '{ seconds: 22, step: 250, actions: [[3, "loop", { selection: true, start: 2, end: 4 }], [11.5, "loop", { on: false }]] }'
+es_scenario() {
+    local code
+    code=$(grep -v '^//' "$DIR/loop_scenario.js")
+    pw --raw eval "($code)(${1:-{\}})" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)))'
+}
