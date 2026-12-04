@@ -1,6 +1,7 @@
 import { createAsyncThunk } from "@reduxjs/toolkit"
 
 import context from "../audio/context"
+import * as audioCache from "../app/audioCache"
 import * as audioLibrary from "../app/audiolibrary"
 import { volumeSliderGain } from "../audio/player"
 import { SoundEntity } from "common"
@@ -109,6 +110,7 @@ export const togglePreview = createAsyncThunk<void | null, Preview, ThunkAPI>(
                 node.stop()
             }
             dispatch(resetPreview())
+            audioCache.setPreviewing(null)
         }
 
         if (_.isEqual(oldPreview, preview)) {
@@ -119,6 +121,8 @@ export const togglePreview = createAsyncThunk<void | null, Preview, ThunkAPI>(
         dispatch(setPreview(preview))
 
         const previewSound = preview.kind === "beat" ? "METRONOME01" : preview.name
+        // Keep the audio cache from evicting the sound while it previews. (Loading it also counts as a use.)
+        audioCache.setPreviewing(previewSound)
         const sound = await audioLibrary.getSound(previewSound)
 
         if (!_.isEqual(preview, selectPreview(getState()))) {
@@ -129,7 +133,10 @@ export const togglePreview = createAsyncThunk<void | null, Preview, ThunkAPI>(
         const endNode = new AudioBufferSourceNode(context)
         const nodes: AudioBufferSourceNode[] = [endNode]
         endNode.connect(volumeSliderGain)
-        endNode.onended = () => dispatch(resetPreview())
+        endNode.onended = () => {
+            dispatch(resetPreview())
+            audioCache.setPreviewing(null)
+        }
 
         if (preview.kind === "beat") {
             // Preview a beat.

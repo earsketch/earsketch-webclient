@@ -6,10 +6,12 @@ import i18n from "i18next"
 import Sk from "skulpt"
 
 import { NodeVisitor } from "./ast"
+import * as audioCache from "./audioCache"
 import * as audioLibrary from "./audiolibrary"
 import * as javascriptAPI from "../api/earsketch.js"
 import * as pythonAPI from "../api/earsketch.py"
 import esconsole from "../esconsole"
+import * as userConsole from "../ide/console"
 import { postRun } from "./postRun"
 import { Language } from "common"
 
@@ -30,10 +32,32 @@ const YIELD_TIME_MS = 100
 
 export async function run(language: Language, code: string) {
     pendingCancel = false // Clear any old, pending cancellation.
+    // Timing marks show up in the DevTools Performance panel and in the Debug panel.
+    window.performance.clearMarks("es:run:start")
+    window.performance.clearMarks("es:run:executed")
+    window.performance.clearMarks("es:run:end")
+    window.performance.mark("es:run:start")
     const result = await (language === "python" ? runPython : runJavaScript)(code)
+    window.performance.mark("es:run:executed")
     esconsole("Performing post-execution steps.", ["debug", "runner"])
-    await postRun(result)
+    // One run of the audio cache is one top-level postRun. (analyzeTrack also calls postRun, during execution.)
+    audioCache.startRun()
+    let skipped = 0
+    try {
+        await postRun(result)
+    } finally {
+        skipped = audioCache.endRun().skipped
+    }
+    if (skipped > 0) {
+        const budgetMB = Math.round(audioCache.stats().budget / 2 ** 20)
+        userConsole.warn(i18n.t("messages:dawservice.clipCacheFull", { count: skipped, budget: budgetMB }))
+    }
     esconsole("Post-execution steps finished. Return result.", ["debug", "runner"])
+    window.performance.mark("es:run:end")
+    window.performance.clearMeasures("es:execute")
+    window.performance.clearMeasures("es:postRun")
+    window.performance.measure("es:execute", "es:run:start", "es:run:executed")
+    window.performance.measure("es:postRun", "es:run:executed", "es:run:end")
     return result
 }
 

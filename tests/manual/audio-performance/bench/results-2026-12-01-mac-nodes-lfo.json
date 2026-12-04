@@ -1,0 +1,92 @@
+{
+ "n": 20,
+ "seconds": 20,
+ "reps": 5,
+ "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+ "hardwareConcurrency": 10,
+ "nodes": {
+  "baseline_ms": 6.2,
+  "rows": [
+   {
+    "name": "AudioWorkletNode (pitchshifter)",
+    "ms_per_audio_s": 16.788,
+    "copies_per_core": 60
+   },
+   {
+    "name": "BiquadFilterNode (LFO-driven frequency)",
+    "ms_per_audio_s": 1.977,
+    "copies_per_core": 506
+   },
+   {
+    "name": "DynamicsCompressorNode",
+    "ms_per_audio_s": 1.967,
+    "copies_per_core": 508
+   },
+   {
+    "name": "BiquadFilterNode (audio-rate frequency)",
+    "ms_per_audio_s": 0.771,
+    "copies_per_core": 1297
+   },
+   {
+    "name": "BiquadFilterNode (fixed)",
+    "ms_per_audio_s": 0.593,
+    "copies_per_core": 1686
+   },
+   {
+    "name": "OscillatorNode",
+    "ms_per_audio_s": 0.35,
+    "copies_per_core": 2859
+   },
+   {
+    "name": "DelayNode (LFO-driven delayTime)",
+    "ms_per_audio_s": 0.304,
+    "copies_per_core": 3289
+   },
+   {
+    "name": "DelayNode (audio-rate delayTime)",
+    "ms_per_audio_s": 0.266,
+    "copies_per_core": 3763
+   },
+   {
+    "name": "DelayNode (fixed)",
+    "ms_per_audio_s": 0.218,
+    "copies_per_core": 4582
+   },
+   {
+    "name": "WaveShaperNode",
+    "ms_per_audio_s": 0.199,
+    "copies_per_core": 5031
+   },
+   {
+    "name": "GainNode (LFO-driven gain)",
+    "ms_per_audio_s": 0.114,
+    "copies_per_core": 8811
+   },
+   {
+    "name": "ChannelMergerNode (2 in)",
+    "ms_per_audio_s": 0.112,
+    "copies_per_core": 8929
+   },
+   {
+    "name": "GainNode (audio-rate gain)",
+    "ms_per_audio_s": 0.094,
+    "copies_per_core": 10610
+   },
+   {
+    "name": "GainNode (fixed)",
+    "ms_per_audio_s": 0.057,
+    "copies_per_core": 17391
+   },
+   {
+    "name": "AudioBufferSourceNode (stereo)",
+    "ms_per_audio_s": 0.051,
+    "copies_per_core": 19608
+   },
+   {
+    "name": "ConstantSourceNode",
+    "ms_per_audio_s": 0.05,
+    "copies_per_core": 20000
+   }
+  ]
+ }
+}
