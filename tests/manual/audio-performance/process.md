@@ -1,0 +1,676 @@
+# Audio Playback Performance: Process Log
+
+Chronological log of steps, measurements, and results. See `plan.md` for hypotheses and plan.
+
+## 2026-11-30: Setup
+
+- Created branch `audio-playback-perf` off `main`.
+- Moved the coworker's `tests/performance_test.py` to `scripts/performance_test.py`.
+- Added `scripts/instrument.js` (Playwright init script) and `scripts/stress.py` (seeded stress script).
+- Added `scripts/pw.sh`, shell helpers (`es_open`, `es_load`, `es_run`, `es_play`, `es_probe`, ...)
+  for driving the app from a headed `playwright-cli` session (`-s=claude-earsketch`).
+- Environment: `main`'s dev server on :8889 (`port=8889 npx vite --port 8889`, dev API), Chrome 158 on
+  macOS. Chrome exposes `AudioContext.playbackStats`, so underruns (audible dropouts) are measured directly.
+
+## 2026-11-30: Experiment 1, live-coding leak (CONFIRMED)
+
+Setup: `stress.py` with `TRACKS=20`, `EFFECT="REVERB"`, `SOUNDS=100`. Loop on, play, then re-run every ~4 s
+for 12 runs, probing after each run.
+
+| after | running ConstantSourceNodes | DelayNodes created | Biquads created | underrun events | underrun duration (s) |
+|---|---|---|---|---|---|
+| first play | 320 | 320 | 680 | 0 | 0 |
+| run 1 | 640 | 640 | 1360 | 703 | 3.8 |
+| run 3 | 1440 | 1440 | 3060 | 2879 | 15.4 |
+| run 6 | 2560 | 2560 | 5440 | 6443 | 34.5 |
+| run 9 | 3680 | 3680 | 7820 | 9815 | 52.5 |
+| run 12 | 4800 | 4800 | 10200 | 13382 | 71.6 |
+
+- Running `ConstantSourceNode`s grow by 320-480 per re-run and **never decrease**. Clip
+  `AudioBufferSourceNode`s do end normally (they never show up as running).
+- One graph with 20 reverbs plays cleanly (0 underruns). The first re-run (2 live graphs) already underruns.
+- The output tap showed **no NaN/Infinity samples** at any point, and `context.state` stayed `"running"`.
+
+Pause test (after the runs above): pausing leaves **all 5120 ConstantSourceNodes running**, and the
+context keeps underrunning at ~137 events/s with nothing playing (~187/s while playing).
+
+Conclusions:
+- Hypothesis 1 (graphs leak) is confirmed. `clearAudioGraph` and `pause()` don't release effect graphs.
+  Leaked graphs keep rendering on the audio thread indefinitely.
+- The silence comes from sustained audio-thread overload (hypothesis 4a), not NaN poisoning (4b) or a
+  broken context state (4c). This explains "only a reload helps" and why later scripts are affected too.
+- On a slower Chromebook the same leak reaches overload after fewer re-runs.
+- Note: `currentTime` is not a reliable load metric here (it jumps during underruns). Use the underrun rate.
+
+## 2026-11-30: Experiment 2, per-effect cost
+
+### 2a. Real-time single play (fresh page per measurement, no loop)
+
+`es_measure TRACKS=n EFFECT=...`: reload, run once, play, measure underruns over 5 s.
+`underrun fraction` is the share of wall time spent in underrun (1.0 = no audio).
+
+| effect | 20 | 40 | 60 | 80 |
+|---|---|---|---|---|
+| NONE | 0 | 0 | 0 | 0 |
+| DELAY | 0 | 0 | 0 | 0 |
+| CHORUS | 0 | 0 | 0 | 0 |
+| REVERB | 0 | 0 | 0.31 (58 underruns/s) | 1.00 (187/s) |
+
+Reverb's limit on this machine is between 40 and 60 tracks, which matches the coworker's 60-65 result.
+Chorus didn't fail at 80 here. The coworker's chorus failures were likely on a slower machine or affected
+by leaked graphs from earlier runs.
+
+### 2b. Offline render cost per effect instance
+
+`es_offline TRACKS=40 EFFECT=...` imports `src/app/runner.ts` and `src/audio/renderer.ts` from the Vite
+dev server, runs `stress.py`, and times `renderBuffer` (12.76 s of audio). The baseline with no effects
+is 144 ms. Cost per instance = (render ms - 144) / 12760 / 40, expressed as the share of the real-time
+audio budget one effect instance uses on this machine. One render each, so treat as roughly +/-10%.
+
+| effect | render ms (40 tracks) | cost per instance | instances to saturate |
+|---|---|---|---|
+| REVERB | 6770 | 1.30% | 77 |
+| PITCHSHIFT | 6535 | 1.25% | 80 |
+| PHASER | 5133 | 0.98% | 102 |
+| CHORUS | 3158 | 0.59% | 169 |
+| FLANGER | 1682 | 0.30% | 332 |
+| RINGMOD | 1394 | 0.24% | 408 |
+| TREMOLO | 1387 | 0.24% | 411 |
+| EQ3BAND | 1299 | 0.23% | 442 |
+| DELAY | 1089 | 0.19% | 540 |
+| COMPRESSOR | 1048 | 0.18% | 565 |
+| FILTER | 844 | 0.14% | 729 |
+| BANDPASS | 844 | 0.14% | 729 |
+| DISTORTION | 813 | 0.13% | 763 |
+| WAH | 775 | 0.12% | 809 |
+| PAN | 681 | 0.11% | 950 |
+| VOLUME | 466 | 0.06% | 1585 |
+
+Observations:
+- The offline estimate for REVERB (77 to saturate) is consistent with the real-time failure at 60-80.
+  Real-time fails earlier because it has hard deadlines.
+- Fixed overhead is large. VOLUME is a single `GainNode` doing useful work, but each instance costs about
+  3x the entire 40-track no-effect baseline. The ~16 wrapper nodes (BYPASS/GAIN params with
+  `ConstantSourceNode`s, inverters, bypass gains) dominate.
+- REVERB, PHASER, and CHORUS are the heaviest of the built-in effects. Their cost lines up with biquads
+  and delays whose params are driven at audio rate (hypothesis 2, not yet isolated).
+  PITCHSHIFT is an AudioWorklet and is a separate case.
+- Chromebook estimate: these numbers are from an Apple Silicon Mac. A low-end Chromebook CPU is plausibly
+  3-5x slower on this single-threaded workload, so 20 reverbs (26% here) could be 80-130% there.
+  Combined with the leak, a Chromebook could fail on the first or second re-run. Not verified yet.
+
+## 2026-11-30: Experiment 3, slices during live coding
+
+Instrumentation additions (`instrument.js`): every `AudioBuffer` created (constructor, `createBuffer`,
+`decodeAudioData`) is counted with its byte size. Live buffers are tracked with a `FinalizationRegistry`,
+read after a forced GC (`es_gc`, CDP `HeapProfiler.collectGarbage`). Main-thread long tasks (>50 ms) come
+from a `PerformanceObserver`.
+
+New script `scripts/slice_stress.py`, **unseeded** so every re-run makes new slice points, as live coding does.
+Run in the browser as the new script `slicestress.py` (user `claude20261130`, saved).
+
+### 3a. `insertMediaSection`: 500 random sections over 4 measures (loop = 12 s), loop on, 10 re-runs
+
+| after | buffers created | live buffers (after GC) | live MB | JS heap MB | run ms | main-thread long tasks during run |
+|---|---|---|---|---|---|---|
+| run 0 | 1008 | 508 | 96 | 212 | 1500 | 991 ms max |
+| run 1 | 2008 | 1008 | 185 | 316 | 1437 | 1018 ms |
+| run 5 | 6008 | 3008 | 540 | 670 | 1395 | 979 ms |
+| run 10 | 11008 | 5508 | 990 | 1141 | 1407 | 985 ms |
+
+### 3b. `makeBeatSlice`: 8 tracks x 16 measures with random beat strings and slice starts, loop on, 6 re-runs
+
+| after | buffers created | live buffers | live MB | JS heap MB | run ms |
+|---|---|---|---|---|---|
+| run 0 | 1741 | 874 | 74 | 343 | 1291 |
+| run 3 | 7044 | 3526 | 284 | 584 | 1842 |
+| run 6 | 12304 | 6156 | 495 | 796 | 1973 |
+
+Findings:
+- **Slice buffers leak (CONFIRMED).** Every slice with a new start/end creates a new `AudioBuffer` that is
+  never released: ~93 MB per re-run for 3a and ~71 MB for 3b, with no plateau. The likely holder is
+  `clipCache` in `src/app/postRun.ts`, a module-level `Map` that is never cleared. Both 3a and 3b go through
+  it, because `makeBeatSlice` calls `insertMediaSection` (corrected: an earlier note attributed 3b to
+  `audioLibrary.cache.sounds`; a console check found no `|SLICE` keys there after 3b). The other slice cache,
+  transformed clips in `audioLibrary.cache.sounds` (`createAudioSlice`/`createAudioStretch`), is also only
+  cleared on login/sound upload, but it wasn't measured. 3a creates 2 buffers per slice (slice, then
+  time-stretched copy) and keeps 1.
+  On a 4 GB Chromebook, ~1 GB after 10 re-runs is likely enough for memory pressure or a tab crash.
+  `stress.py` didn't show this because it's seeded: identical slice points hit the cache every run.
+- **No underruns and no running `ConstantSourceNode`s** in either variant (no effects). Slices don't load
+  the audio thread. Clip `AudioBufferSourceNode`s end normally.
+- **Each run blocks the main thread ~1 s** (slicing + time stretching in `postRun`). Loop passes themselves
+  add no long tasks.
+
+### 3c. DAW re-renders every clip on every frame (NEW finding)
+
+During 3b the main thread was nearly saturated even between runs. Measured with ~1700 clips in the DAW:
+
+| state | long tasks in 10 s | total long-task ms |
+|---|---|---|
+| playing | 117 | 8501 (85% of the time) |
+| paused | 0 | 0 |
+
+A 3 s CDP CPU profile during playback attributes ~1.77 s (50%) inclusive to `Clip` in `src/daw/DAW.tsx`.
+Self time is spread across React (`jsxDEV`, `diffProperties`), `useSelector`, and i18next `t()` calls.
+
+Cause: `playPosition` is React state on the root `DAW` component (`useState`, updated every animation frame
+via `updatePlayPositionAndScroll`). Every update re-renders all `Track`s and `Clip`s, none of which is
+memoized, and each `Clip` runs 7 `useSelector`s and several `t()` calls.
+
+Impact: during playback, main-thread cost scales with clip count. This makes the editor sluggish while
+live coding (typing, running) and would be much worse on a Chromebook. It doesn't directly cause audio
+dropouts (audio renders on its own thread). Caveat: measured on the Vite dev build (React development mode);
+production React is faster, but the per-frame O(clips) re-render remains.
+
+### Updated fix list
+
+1. Release effect graphs on stop/re-run (experiment 1).
+2. Bound or clear the slice caches per run (`clipCache`; likely also transformed clips in `audioLibrary.cache.sounds`).
+3. Stop per-frame re-rendering of the whole DAW: move `playPosition` out of `DAW` root state (e.g. into
+   `Playhead`/`Header` via a subscription or ref), and/or memoize `Track`/`Clip`.
+4. Reduce per-effect overhead (experiment 2).
+5. The remaining items in `plan.md`.
+
+## 2026-11-30: Experiment 4, loop mode doubles the effect graph (NEW)
+
+Prompted by experiment 1: the first looped play already had 320 running `ConstantSourceNode`s, while
+the same script without loop had 160.
+
+`player.play()` pre-builds the next loop pass's entire graph as soon as the current pass starts
+(`play(loopStart, ...)` inside the `playStart` timer), so in loop mode **two full graphs are live all
+the time**: the playing one and the "upcoming" one, which waits up to a full loop length to start.
+
+Setup: fresh page, `stress.py` with `TRACKS=40`, `EFFECT="REVERB"`, single run (no re-runs), 5 s of playback.
+
+| loop | running ConstantSourceNodes | underruns/s | underrun fraction |
+|---|---|---|---|
+| off | 320 | 0 | 0 |
+| on | 640 | 187 | 1.00 (silent) |
+
+The idle upcoming graph costs about as much audio-thread time as the playing one, so loop mode halves the
+effect capacity even before any leak. This is separate from the leak and would remain after a
+`destroy()`-only fix. It supports reusing effect chains across loop passes instead of rebuilding them.
+
+## 2026-11-30: Experiment 5, where run time goes (time-stretch vs. slicing)
+
+### 5a. CPU profile of one Run
+
+`scripts/profile-run.js` (run with `playwright-cli run-code --filename=...`) CPU-profiles one click of Run via
+CDP at 100 us sampling and attributes samples to categories by call stack (inclusive, so categories nest).
+Script: `slice_stress.py`, `MODE="SECTION"`, `SECTIONS=500`, `MEASURES=4`, unseeded (every run is a cold
+`clipCache`), sound cache warm. `TEMPO=140` matches the `DUBSTEP_140` sounds, so nothing is time-stretched.
+Three runs each:
+
+| per run (ms) | TEMPO=80 (stretching) | TEMPO=140 (no stretching) |
+|---|---|---|
+| main thread busy | 1118-1246 (avg ~1170) | 602-633 (avg ~613) |
+| time-stretch (`timestretch*`) | 469-563 (avg ~503) | 0 |
+| of which Kali (WSOLA) | 373-447 | 0 |
+| of which tempo map lookups | ~10 | 0 |
+| slicing (`sliceAudioBuffer`) | 10-13 | 8-10 |
+| fades (`applyEnvelope`) | 2 | 1-2 |
+| Skulpt (script execution, incl. API calls) | ~321 | ~323 |
+| DAW components / React | ~89 / ~169 | ~86 / ~164 |
+
+(One 80 BPM profile reported `fixClips` = 0 while `postRun` and the stretch numbers were normal. Probably
+a sampling or inlining artifact, so ignore that column for that run.)
+
+- **Time-stretching is ~43% of a run's CPU and ~1 ms per slice, about 50x the cost of slicing.**
+  Slicing and fades are negligible.
+- Without stretching, script execution (Skulpt) is the largest cost (~320 ms for 1000 API calls) and
+  React/DAW rendering is next.
+
+### 5b. Whole-sound vs. per-slice stretching (option 4 estimate)
+
+Console micro-benchmark with `timestretchBuffer` (`src/app/timestretch.ts`): the 6 distinct source sounds
+from the run vs. 500 slices drawn with `slice_stress.py`'s distribution (start in [1, 3) measures, length
+0.0625-0.3125 measures), target tempo 80, three alternating rounds:
+
+| | audio stretched | time |
+|---|---|---|
+| per-slice (today) | 500 slices, 161.9 s total | 499-564 ms |
+| whole sounds (option 4) | 6 sounds, 20.6 s total | 166-176 ms |
+| slice copies alone | | 6-10 ms |
+
+- With option 4, the first run would stretch ~170 ms instead of ~520 ms. Re-runs with new random
+  slice points would hit the cache (keyed by sound + tempo), leaving only ~10 ms of copying. Estimated run
+  CPU drops from ~1170 ms to ~620 ms per re-run (the 140 BPM figure).
+- Per second of audio, whole-sound stretching costs ~2.6x more (~8.3 vs ~3.2 ms/s). Not investigated;
+  possibly Kali scales worse than linearly with input length. So for scripts that take a short slice from
+  each of many long sounds, a whole-sound stretch could cost more on the first run. A hybrid (stretch the
+  whole sound only when its slices cover enough of it, or on second use) avoids that.
+- Stretched whole sounds are small: these 6 at 80 BPM are ~12 MB total.
+
+### Notes
+
+- Open: the DAW showed 138 clips after this script, while buffer counts in experiment 3 imply all 500
+  sections are sliced and stretched. Check whether clips that end up overlapped are processed for nothing.
+- Console `import()` gotcha found here: after Vite hot-reloads a module (any `src` save), the app imports
+  it as `/src/...?t=<timestamp>`, even after a page reload, until the dev server restarts. A console
+  `import("/src/app/runner.ts")` then loads a **second copy**, and `runner.run` fails with
+  "Called getSourceLines() outside of script execution". 5b read clips from the Redux store instead.
+  Documented in the testing guide.
+
+## 2026-11-30: Debug panel, and a correction to clip-source counting
+
+Added a live **Debug** panel in the east pane (`src/debug/Debug.tsx`, replacing `<Curriculum />` in
+`src/ide/IDE.tsx` on this branch). It polls once per second and shows:
+- **Audio thread:** context state, underruns/s, time in underrun, latency (`playbackStats`).
+- **Audio graph:** running `ConstantSourceNode`/`OscillatorNode`/clip sources, the player's live graphs
+  (tracks/effects/clips), nodes created.
+- **Memory:** live AudioBuffers, `clipCache`, sound cache, JS heap.
+- **Main thread:** long-task busy %, FPS.
+- **Last run:** execute vs. post-run time.
+
+The instrumentation lives in `src/debug/debugStats.ts` (installed on import). `runner.run` now records
+`performance.measure` entries `es:execute`/`es:postRun`, and `postRun.ts` exports `getClipCacheStats()`.
+
+**Correction.** `AudioBufferSourceNode` declares its own `start(when, offset, duration)`, which shadows
+`AudioScheduledSourceNode.prototype.start`. Both `instrument.js` and the first version of `debugStats.ts`
+only patched the base class, so **clip sources were never counted**. The earlier statements in experiments
+1 and 3 ("clip `AudioBufferSourceNode`s end normally / never show up as running") were an artifact of that,
+not a measurement. Both files now patch every prototype that owns `start`.
+
+Re-measured with the fix (`stress.py`, 20 reverb tracks, loop on, 3 re-runs):
+
+| after | running clip sources | running ConstantSourceNodes | player graphs: tracks / effects / clips |
+|---|---|---|---|
+| play | 293 | 320 | 42 / 40 / 346 |
+| re-run 1 | 210 | 640 | 42 / 40 / 259 |
+| re-run 2 | 324 | 1120 | 42 / 40 / 346 |
+| re-run 3 | 284 | 1440 | 42 / 40 / 304 |
+| paused | 0 | 1440 | 0 / 0 / 0 |
+
+Clip sources stay bounded (about the clips in the current + upcoming graphs) and drop to 0 on pause:
+**they don't leak**, so the original conclusion holds and is now measured. Only effect sources leak. The
+player itself references just 2 graphs (42 tracks = 2 x 21); the leaked graphs are unreferenced but still
+running.
+
+## 2026-11-30: Simplified Debug panel; instrumentation overhead; corrections
+
+### Panel reduced to five stats
+
+Each stat has a status color and a one-line explanation; raw counters moved into a collapsed "Details":
+
+| Stat | What it means | Problem it tracks |
+|---|---|---|
+| **Audio**: OK / Crackling / Silent, with dropouts/s and % of time | underruns from `playbackStats` | audio-thread overload |
+| **Effect graphs running** vs. "player needs N" | live effect graphs, counted by grouping `ConstantSourceNode`s started in the same task (each `player.play()` builds a graph synchronously); N = graphs the player references | 1 (leak), 4 (loop doubling) |
+| **Slice cache** MB / slices | `clipCache` size | 3 |
+| **Page busy** % | main-thread long tasks over the last 5 s | 5 |
+| **Last run** s, with script vs. audio prep | `es:execute` / `es:postRun` measures | 4 |
+
+Verified in a dedicated session (`claude-earsketch-perf`, no `instrument.js`), `stress.py` 20 reverb tracks,
+loop on, re-run every ~4 s:
+
+| after | Audio | Effect graphs running (needed) | Slice cache |
+|---|---|---|---|
+| play | OK, 0 dropouts/s | 2 (2) | 19 MB, 186 slices |
+| re-run 1 | Silent, 187/s | 4 (2) | 35 MB |
+| re-run 4 | Silent, 193/s | 10 (2) | 72 MB, 701 slices |
+| paused | Silent, 185/s | 10 (0) | 72 MB |
+
+Each re-run leaks **two** graphs (the new current pass plus its pre-built next pass), and four live graphs of 20
+reverbs (80 reverbs) is past the single-play limit, so the first re-run already goes silent.
+
+### Instrumentation overhead
+
+- **Audio thread:** `debugStats.ts` adds no audio nodes; it only wraps constructors and `start()` on the
+  main thread, so it adds no audio-thread work. (`instrument.js`, Playwright only, adds one `AnalyserNode` tap.)
+- **Main thread:** CPU profile, 10 s of looping playback with the panel open: everything under
+  `src/debug/` (sampling, rendering, frame counter, counter bumps in wrapped `start()`) = **40 ms, ~0.4%**.
+- Underruns seen in the panel come from the leaked graphs, not from the instrumentation.
+
+### Corrections and environment notes
+
+- **Seeded `stress.py` is not deterministic.** `selectRandomFile` uses JS `Math.random()`
+  (`src/api/passthrough.ts`), which Python's `seed()` doesn't affect, so each run picks different sounds. The
+  slice cache grows with `stress.py` too (186 -> 701 slices over 4 re-runs). The earlier statement that
+  "`stress.py` didn't show this because it's seeded" was wrong. The per-effect measurements are
+  unaffected in kind but carry some run-to-run variation from sound choice. Separately, students may expect
+  `seed()` to make `selectRandomFile` repeatable.
+- **Session collision (results discarded).** From ~2:03 PM another Claude session drove the same
+  `playwright-cli` session (`claude-earsketch`) and ran its own dev server on :8890 from a worktree under
+  `.claude/worktrees/`. That worktree also made Vite (watching the whole repo) clear its dependency cache
+  and serve mismatched React chunks. An attempted A/B of 60-reverb dropouts with/without `instrument.js` and a
+  first panel profile from that window were invalid and are not reported. Mitigations: dedicated
+  session name, check `location.href`, and run Vite with `.claude/` excluded from watching
+  (a wrapper config with `server.watch.ignored: ["**/.claude/**"]`).
+
+## 2026-12-01: Experiment 6, leak demo/benchmark script; leaked graphs only cost CPU while ringing
+
+Setup: worktree `../earsketch-webclient-audio-perf` on this branch, dev server :8891, `playwright-cli` session
+`claude-earsketch-perf` (guarded helper), logged in as `claude20261130` (script saved as `leakdemo.py`).
+
+`scripts/leak_demo.py`: 1 measure at 200 BPM, `TRACKS` tracks each with VOLUME + REVERB, fixed sound, no randomness.
+Loop on + Play, no re-runs. **Every loop pass leaks one graph** (the player builds the next pass and clearAudioGraph
+doesn't release the old one), so the leak happens without any user action.
+
+| TRACKS | first dropouts | Silent | leaked graphs by then | recovered after Pause |
+|---|---|---|---|---|
+| 8 | never in 30 s | never | 27 | n/a |
+| 15 | 5 s | 6 s | 6 | 22 s |
+| 20 | 4 s | 5 s | 5 | 23 s |
+| 25 | 3 s | 4 s | 4 | ~15 s |
+
+**Correction: leaked graphs don't cost CPU forever.** Their nodes are never released (the
+ConstantSourceNodes keep running, so the panel still counts them), but their audio-thread cost lasts only while
+their effect tails ring. After that Chrome stops processing nodes whose input has stayed silent. Evidence: 27 leaked
+8-reverb graphs (216 reverbs) caused no dropouts, and after Pause the 15-25 track runs recovered **on their own**
+after ~15-23 s while still counting 4-8 leaked graphs. Recovery is slow because while overloaded the audio thread
+renders less audio per wall-clock second, so tails take longer to decay.
+
+Revised mechanism for "garbles, pops, then silence": during looping/live coding a graph leaks on every pass and
+re-run, and their ringing tails overlap. Once the overlap passes the audio budget, rendering slows, which stretches
+the tails further, so it stays overloaded as long as the user keeps playing. Earlier statements that pause
+"changes nothing" and "only a reload helps" were based on measurements taken within seconds of pausing. Waiting
+~20 s paused also recovers, but users who keep looping or re-running never reach that point.
+
+Benchmark: with `TRACKS = 15`, seconds from Play until Silent (6 s today). Fixed = never Silent, graphs stay at 2,
+and Pause goes quiet immediately. Updated the Debug panel's "Effect graphs running" help text accordingly.
+
+## 2026-12-01: Experiment 7, what constant parameters would save
+
+Question: how much do the control-signal nodes (2 `ConstantSourceNode`s + 1 gate per parameter, from `makeParam`)
+and the bypass/wet-dry wrappers cost, compared with setting parameters as plain values?
+
+Node breakdown per `leak_demo.py` track (counted from `effectlibrary.ts`/`common.ts`):
+
+| | real DSP | wrapper gains | control nodes (CSN + gates) |
+|---|---|---|---|
+| VOLUME | 1 | 5 | 6 (2 params) |
+| REVERB | 37 (8 combs x delay/lowpass/feedback, 8 allpass, routing) | 8 | 12 (4 params) |
+| track gain | 1 | | |
+| total ~70 | 39 | 13 | 18 (12 of them always-running sources) |
+
+Swapping control nodes for plain values removes ~26% of nodes and all 12 always-running sources per track;
+also slimming the wrappers gets to ~40 nodes (~40% fewer).
+
+CPU: offline render in the page (no app changes), 15 instances, 10 s of stereo noise each, 3 rounds. The app's
+`ReverbEffect`/`VolumeEffect` (imported from `src/audio/effectlibrary.ts`) vs hand-built equivalents with plain
+parameter values (Freeverb copied from the app with the same defaults, plain 0.5/0.5 wet/dry):
+
+| variant | render ms (3 rounds) | minus baseline |
+|---|---|---|
+| baseline (sources only) | 24, 20, 21 | 0 |
+| app VolumeEffect | 131, 131, 128 | ~108 |
+| plain GainNode | 24, 19, 21 | ~0 |
+| app ReverbEffect | 1949, 1878, 1758 | ~1840 |
+| plain-parameter reverb | 1395, 1338, 1277 | ~1315 |
+
+- VOLUME's entire cost is plumbing: ~100% saved.
+- REVERB: ~28% saved. Most of its cost is real DSP (8 feedback comb filters + 8 allpass filters), so a cheaper
+  reverb needs a different algorithm (e.g. `ConvolverNode` or a single AudioWorklet), not just constant parameters.
+- Per instance: reverb ~1.23% -> ~0.88% of the real-time budget; a leak_demo track (VOLUME + REVERB) ~1.3% -> ~0.9%.
+- Constant parameters only cover unautomated parameters. Automated ones can schedule directly on the real
+  `AudioParam` (see "Design: effect chain reuse" in plan.md), and live bypass then needs a different mechanism.
+
+## 2026-12-01: Experiment 8, slice-leak crash script
+
+`scripts/slice_crash.py` (saved to `claude20261130` as `slicecrash.py`): unseeded random `insertMediaSection`
+slices of one 2-measure 140 BPM loop, re-run repeatedly without playback.
+
+| setting | per run | run time |
+|---|---|---|
+| TEMPO 45 (every slice time-stretched ~3x), 400 slices | ~0.7 GB | ~9 s (audio prep ~8.5-9 s) |
+| TEMPO 140 (slices only copied), 2000 slices | ~1.15 GB | ~4-7 s (mostly Skulpt: ~3.2 s for 2000 API calls) |
+
+With TEMPO 140 / 2000 slices, 8 runs (~55 s) reached a 9,263 MB slice cache and 9,442 MB JS heap (16,000 slices).
+Chrome on this Mac had **not** crashed, so the stop was deliberate. Reloading freed it (heap back to 271 MB).
+A 4 GB Chromebook should run out within a few runs, which still needs checking on a device.
+
+Side observations:
+- Time-stretching long slices is slow: ~13 ms per second of input audio, vs ~3 ms for short slices in
+  experiment 5. This is consistent with stretch cost growing faster than input length.
+- 2000 `insertMediaSection` calls took ~3.2 s of script execution vs ~0.32 s for 1000 calls in experiment 5,
+  so the API calls may cost more than linearly in the number of clips (not investigated).
+
+## 2026-12-01: Experiment 9, effect and node cost benchmark
+
+New page `bench/effect-bench.html`, served by the dev server at
+`/tests/manual/audio-performance/bench/effect-bench.html` (options `?n=20&seconds=20&reps=5&nodes=1&effects=1`).
+Unlike 2b it skips the runner and the script: it builds the effect classes from `effectlibrary.ts` directly,
+the way `buildEffectGraph` does for a script that sets the default parameter once. Each case puts N = 20 copies
+in parallel behind one looping stereo noise source in an OfflineAudioContext, renders 20 s of 44.1 kHz audio,
+and reports the median of 5 renders (after a warm-up), minus a source-only baseline (~6 ms), divided by N.
+The unit is **render-thread ms per second of audio for one copy**, so 10 ms/s = 1% of one core.
+Raw numbers: `bench/results-2026-12-01-mac.json`, plus `bench/results-2026-12-01-mac-nodes-lfo.json` for a
+nodes-only rerun that added the LFO-driven cases (Apple Silicon Mac, Chrome 158). A 4-copy, 2 s smoke
+run gave the same ranking within ~5%.
+
+### 9a. Effects
+
+| Effect | Nodes | ms per audio second | Copies per core | 2b (share of budget) |
+|---|---|---|---|---|
+| PITCHSHIFT | 18 | 18.2 | 55 | 1.25% |
+| REVERB | 57 | 11.7 | 85 | 1.30% |
+| PHASER | 34 | 9.3 | 108 | 0.98% |
+| CHORUS | 65 | 7.4 | 135 | 0.59% |
+| EQ3BAND | 35 | 4.2 | 237 | 0.23% |
+| FLANGER | 27 | 2.9 | 348 | 0.30% |
+| RINGMOD | 25 | 2.6 | 392 | 0.24% |
+| TREMOLO | 25 | 2.5 | 404 | 0.24% |
+| COMPRESSOR | 15 | 2.4 | 414 | 0.18% |
+| BANDPASS | 24 | 2.2 | 459 | 0.14% |
+| FILTER | 21 | 2.1 | 477 | 0.14% |
+| WAH | 18 | 1.9 | 523 | 0.12% |
+| DELAY | 22 | 1.8 | 560 | 0.19% |
+| DISTORTION | 17 | 1.4 | 721 | 0.13% |
+| PAN | 16 | 1.1 | 913 | 0.11% |
+| VOLUME | 12 | 0.8 | 1296 | 0.06% |
+
+### 9b. Single node types
+
+Processing nodes run as N parallel copies fed by the source. The "audio-rate" cases share one
+`ConstantSourceNode` driving that parameter on every copy (a constant signal, as `makeParam` produces). The
+"LFO-driven" cases share one oscillator, so the value changes every sample (as in PHASER, CHORUS, FLANGER, TREMOLO).
+LFO rows are from the rerun; the other rows agreed with the first run within 3%.
+
+| Node | ms per audio second | Copies per core |
+|---|---|---|
+| AudioWorkletNode (pitchshifter) | 17.0 | 59 |
+| BiquadFilterNode, LFO-driven frequency | 1.98 | 506 |
+| DynamicsCompressorNode | 1.97 | 509 |
+| BiquadFilterNode, audio-rate frequency | 0.77 | 1296 |
+| BiquadFilterNode, fixed | 0.59 | 1686 |
+| OscillatorNode | 0.35 | 2903 |
+| DelayNode, LFO-driven delayTime | 0.30 | 3289 |
+| DelayNode, audio-rate delayTime | 0.26 | 3842 |
+| DelayNode, fixed | 0.22 | 4577 |
+| WaveShaperNode | 0.20 | 5025 |
+| GainNode, LFO-driven gain | 0.11 | 8772 |
+| ChannelMergerNode (2 in) | 0.11 | 9112 |
+| GainNode, audio-rate gain | 0.09 | 10870 |
+| GainNode, fixed | 0.055 | 18100 |
+| ConstantSourceNode | 0.05 | 19900 |
+| AudioBufferSourceNode (stereo) | 0.05 | 19802 |
+
+### Observations
+
+- **PITCHSHIFT is the most expensive effect per copy**, slightly ahead of REVERB (2b, a single render each,
+  had them in the other order, within its +/-10%). Almost all of it is the worklet: one pitchshifter node alone
+  costs 17.0 of PITCHSHIFT's 18.2 ms/s.
+- The ranking otherwise matches 2b: PITCHSHIFT and REVERB, then PHASER and CHORUS, then everything else at
+  under a quarter of REVERB. The absolute numbers are about 0.9-1.3x 2b's, except **EQ3BAND, which is ~1.8x**
+  here. That's not explained yet; 2b set EQ3BAND through `stress.py`, here only its default param is set.
+- **Node costs add up.** VOLUME (8 gains + 4 constant sources) predicts 8 × 0.07 + 4 × 0.05 = 0.76 ms/s against
+  0.77 measured. The cheap effects (VOLUME through FILTER) are mostly this plumbing.
+- **A biquad whose frequency changes every sample costs 3.3x a fixed one** (1.98 vs 0.59 ms/s), because
+  Chrome recomputes the filter coefficients per sample. With that, PHASER adds up: 4 LFO-driven allpass
+  filters (7.9) + delay, LFO, 12 constant sources and ~16 gains (~2.3) ≈ 10.2, against 9.3 measured.
+  PHASER is expensive because its LFO really does sweep 4 filters, not because of the wrapper.
+- **A constant audio-rate signal is cheap.** Driving a biquad with a `ConstantSourceNode` adds only ~30%
+  (0.59 → 0.77), not the 3.3x of a changing signal. Chrome appears to detect a signal that is constant
+  across the 128-sample block and compute the coefficients once. So `makeParam`'s constant sources mostly cost
+  their own **extra nodes** (sources, gates, inverters), not per-sample parameter math. Automation ramps, which
+  change every sample, would pay the full per-sample price while they run. This revises hypothesis 2 and the
+  "expensive" note on biquad params in effect-graph.md section 4.
+- A compressor node is ~3x a biquad, so COMPRESSOR (15 nodes) costs more than FILTER (21).
+- Caveat: offline rendering has no deadlines. Real-time playback fails before 100% of a core
+  (REVERB failed at 60-80 copies in real time, vs. 85 per core here).
+- Harness note: each OfflineAudioContext loads its own copy of the pitchshift WASM worklet. After many contexts,
+  Chrome sometimes failed to register the processor and the node constructor threw. The page now loads the
+  worklet only for the pitchshift cases and retries on a fresh context.
+
+## 2026-12-01: Experiment 10, amplitude: what happens when many loud tracks are summed
+
+Question: many sounds (e.g. the `DUBSTEP_BASS_WOBBLE_` folder) are mastered close to full scale. What does
+Web Audio do when a script stacks several of them at full volume?
+
+Tool: `bench/amplitude.js`, imported into the running app (`await import("/tests/manual/audio-performance/bench/amplitude.js")`).
+`soundLevels(prefix)` and `librarySample(n)` decode sounds and report peak/RMS. `mixSweep` runs a generated
+script (N tracks, one `fitMedia` each, 4 measures at 140 BPM) and renders it twice:
+- **live**: the real-time playback graph (`playTrack` as `player.ts` wires it, master volume at its default 0 dB), rendered offline;
+- **export**: `renderBuffer`, which is what WAV/MP3/FLAC export uses.
+
+Results JSON: `bench/amplitude-results-2026-12-01.json`.
+
+### How the code handles level
+
+- **Inside the graph nothing clips.** Web Audio sums in 32-bit float. Track gains, the mix gain and the master
+  gain are all 1 (the DAW volume slider maxes out at 0 dB), so N tracks peak at up to N times a single sound.
+  The live renders below reached +22 dBFS (12.6x full scale) with no error and no warning.
+- **Live playback has no limiter.** `player.ts` connects the master `out` gain straight to `context.destination`.
+  Anything over +/-1 is clipped at the output. In Blink's realtime destination code, samples are passed to the
+  device unclamped (`audio_destination.cc`, `realtime_audio_destination_handler.cc`). The hard clip happens
+  in the platform output layer or the DAC, and full scale can't be exceeded either way. I modeled live playback
+  as a hard clip at +/-1. The exact clip point (Chrome media layer vs. CoreAudio) wasn't verified.
+- **Exports get a "limiter" that playback doesn't.** `renderBuffer` passes `useLimiter = true` to `playTrack`,
+  which inserts a `DynamicsCompressorNode` on the mix (threshold -1 dB, knee 0, attack 0, release 0.1 s,
+  `ratio = 10000`). The spec caps ratio at 20 (verified: Chrome reads back 20), so it's a 20:1 compressor, not a
+  brick wall. Its output can still exceed full scale, and the export encoders then hard-clip
+  (`floatToInt16` clamps to +/-1). It sits before the mix track's (track 0) effects (there's a TODO about this),
+  so master effects can push the level up again after it.
+
+### 10a. Source levels
+
+`DUBSTEP_BASS_WOBBLE_001`-`046`: peaks -0.3 to -6.8 dBFS (not exactly 1.0, but most within 4 dB), RMS -10.7 to
+-20 dBFS. These are very dense sounds (crest factor ~11 dB).
+
+Random sample of 120 standard sounds: median peak -5.8 dBFS, **25% peak within 1 dB of full scale**, 35% within
+3 dB. RMS median -24.9, upper quartile -17.7, loudest -8.9 (`ELECTRO_STARLEAD_001`). So hot sounds are common
+across the library, not just in the dubstep folder.
+
+### 10b. Mix sweeps
+
+"over" = share of samples beyond +/-1 (changed by the final hard clip). "clip distortion" = energy the hard clip
+removes, relative to the signal. Around -20 dB it's clearly audible crunch; below about -50 dB it's inaudible.
+
+**N copies of `DUBSTEP_BASS_WOBBLE_001`, in phase (worst case):**
+
+| N | live peak | live RMS | live over | live clip distortion | export peak | export over | export clip distortion |
+|---|---|---|---|---|---|---|---|
+| 1 | -2.2 dB | -13.2 | 0% | none | -1.6 dB | 0% | none |
+| 2 | +3.8 dB | -7.2 | 1.8% | -28 dB | +0.5 dB | 0.11% | -55 dB |
+| 4 | +9.9 dB | -1.1 | 27% | -10 dB | +1.5 dB | 0.77% | -38 dB |
+| 8 | +15.9 dB | +4.9 | 56% | -4 dB | +2.6 dB | 1.7% | -31 dB |
+| 16 | +21.9 dB | +10.9 | 75% | -2 dB | +3.8 dB | 2.9% | -26 dB |
+
+**N different wobble sounds (001, 002, ...):**
+
+| N | live peak | live RMS | live over | live clip distortion | export peak | export over | export clip distortion |
+|---|---|---|---|---|---|---|---|
+| 1 | -2.2 dB | -13.2 | 0% | none | -1.6 dB | 0% | none |
+| 2 | +1.8 dB | -11.1 | 0.02% | -51 dB | +0.2 dB | 0% | -76 dB |
+| 4 | +5.3 dB | -9.2 | 0.42% | -31 dB | +0.7 dB | 0.03% | -59 dB |
+| 8 | +6.7 dB | -5.9 | 4.8% | -19 dB | +1.0 dB | 0.17% | -47 dB |
+| 16 | +10.2 dB | -2.5 | 18% | -12 dB | +1.6 dB | 0.38% | -41 dB |
+
+**A plausible song: loud sounds from different folders** (`RD_UK_HOUSE_MAINBEAT_21`, `RD_ROCK_POPELECTRICBASS_22`,
+`ELECTRO_STARLEAD_001`, `TECHNO_MAINLOOP_004`, `DUBSTEP_BASS_WOBBLE_001`, `RD_ROCK_POPELECTRICBASS_13`):
+
+| N | live peak | live RMS | live over | live clip distortion | export peak | export over | export clip distortion |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.0 dB | -10.3 | 0% | none | -0.1 dB | 0% | none |
+| 2 | +5.3 dB | -7.0 | 3.9% | -19 dB | +0.7 dB | 0.11% | -57 dB |
+| 4 | +11.0 dB | -4.1 | 10% | -12 dB | +1.5 dB | 0.21% | -45 dB |
+| 6 | +11.9 dB | -2.7 | 16% | -11 dB | +1.8 dB | 0.33% | -42 dB |
+
+Listening files (scratchpad, not committed): the 4-sound mix through the live path vs. export, plus one track alone.
+
+### Observations
+
+- **Live playback distorts with as few as 2 loud tracks.** Drums + bass already clip 4% of samples with
+  -19 dB of clip distortion. At 4 tracks it's 10% and -12 dB, which is plainly crunchy. Identical sounds stacked
+  in phase are worst: 4 copies clip 27% of samples, 16 copies turn it into a near square wave (75%).
+- **Different sounds clip less than copies**, because their peaks don't line up. Even so, level still grows about
+  +3 dB per doubling of tracks (RMS), and peaks grow faster.
+- **Export sounds different from playback.** The export compressor holds RMS near -8.5 dBFS whatever N is, and
+  keeps clip distortion at -40 to -60 dB. So a student hears a crunchy mix in the browser and downloads a
+  cleaner, quieter one (or the reverse surprise). It isn't a brick wall: export peaks still reach +1.5 to +3.8 dB
+  and are hard-clipped by the encoder, mildly.
+- **The master volume slider helps live playback**, because the clip happens after it. But it starts at its
+  maximum (0 dB) and is React state, so it's back at 0 dB after every page load (it is re-applied on each play).
+  Per-track `setEffect(VOLUME, GAIN, -x)` also works but students rarely use it.
+- **Fix options (not implemented):**
+  1. Put the same mix-bus limiter on live playback, so playback matches export (one `DynamicsCompressorNode`,
+     ~2 ms/s from experiment 9, negligible). Better still, put it after the mix track's effects, as the TODO says.
+  2. Make it an actual limiter. `DynamicsCompressorNode` can't do more than 20:1. Options: a lower threshold
+     (e.g. -6 dB) plus a `WaveShaperNode` soft clip after it, or an AudioWorklet lookahead limiter.
+  3. Give the mix headroom, e.g. a mix gain of 1/sqrt(N tracks) or a fixed -6 dB. Simpler, but it makes
+     single-track scripts quieter, and stacked identical sounds still clip.
+  4. Show a clip indicator or meter in the DAW so students can see why it sounds bad.
+
+## 2026-12-01: Fix 2, release effect graphs (branch `fix-effect-graph-leak`)
+
+Change (fix-plan item 2):
+- `Effect` keeps every source it starts (`makeParam`'s two `ConstantSourceNode`s per parameter, CHORUS's
+  voice-gain params, and the LFOs in CHORUS, FLANGER, PHASER, TREMOLO, RINGMOD) in `Effect.sources`.
+- `Effect.destroy()` (previously a no-op for every effect but PITCHSHIFT) fades the effect's output over 20 ms,
+  stops its sources at the end of the fade, then disconnects `input` and `out`. It's idempotent. PITCHSHIFT
+  frees its worklet in a `release()` hook after the fade.
+- `clearAudioGraph` also disconnects the track gains and the mix gain, and schedules on the graph's own context
+  (the renderer clears graphs built on an OfflineAudioContext).
+
+Verification (Apple Silicon Mac, Chrome, dev server :8891):
+
+| Test | Before | After |
+|---|---|---|
+| `leak_demo.py`, `TRACKS = 15`, loop + Play, 37 s | +1 graph per loop pass, Silent at 6 s | 2 graphs (3 for a moment during a fade), 0 dropouts |
+| Pause after that | stayed Silent ~20 s, graphs never released | 0 graphs after 1 s |
+| 10 re-runs while looping (every ~4 s) | +320-480 running sources per re-run | 2 graphs, 0 dropouts |
+| Each of the 16 effects: construct, `destroy()` twice | n/a | all sources ended (e.g. CHORUS 27/27, PHASER 13/13), PITCHSHIFT worklet freed |
+| Export (`renderBuffer` x2, `renderWav`) with CHORUS, PITCHSHIFT, PHASER, master REVERB | n/a | identical renders, no NaN, no errors |
+| `npm test`, `npm run test:scripts` | | 80/80, 222/222 pass |
+
+Notes:
+- `npx tsc --noEmit -p .` checks nothing (the root tsconfig only has project references). Use
+  `npx tsc --noEmit -p tsconfig.app.json`. The plain form missed a CHORUS bug (a direct `makeParam` call)
+  that the per-effect destroy test caught; the app-project check catches it too.
+- Not yet tested on a Chromebook, and not tested with automation ramps that are mid-ramp when cleared.
+
+### Fix 2 follow-up: effect tails ring out at loop passes, re-runs and song end
+
+Requested: reverb/delay tails should keep ringing past the end of the song and across loop passes, instead of
+being cut. (Before the leak fix, only master-track tails rang on, and only because those graphs leaked. Other
+tracks' tails were always cut, by setting the mix gain to 0 at the boundary.)
+
+Measured tails to -60 dB (offline, 0.5 s noise burst): REVERB 0.8 s at the default, 1.7 s at max `REVERB_TIME`;
+DELAY 3.9 s at the defaults (300 ms, -5 dB), ~18 s at -1 dB feedback (and ~4 min with a 4 s delay);
+CHORUS, FLANGER, PHASER under 0.1 s.
+
+Change:
+- `Effect.tailTime()` estimates the tail from the largest parameter values set (parameter wrappers remember
+  their maximum). REVERB and DELAY match the measurements above; other effects return 0.1 s.
+- `clearAudioGraph(graph, delay, ringOut)`: with `ringOut`, clips stop but the graph stays connected until its
+  longest tail (capped at `MAX_TAIL_TIME` = 8 s) has died out, then it is released. A later cut stops a
+  ringing graph immediately; repeated calls are safe.
+- Player: ring out at each loop pass, on `refresh()` (re-run, mute, bypass) and at song end. Pause cuts
+  everything, including graphs still ringing (`cutRingingGraphs`). Seeking still cuts.
+- Debug panel: graphs ringing out count as needed.
+
+Verification (`leak_demo.py`, `TRACKS = 15`, master output tapped with an AnalyserNode):
+
+| Test | Result |
+|---|---|
+| Play once, loop off (song ends at ~1.25 s) | level decays -36 → -118 dB over ~1.1 s after the end; the graph is released at ~2.4 s |
+| Loop, 32 s | 3 graphs (playing, next pass, one ringing), 0 dropouts |
+| 8 re-runs while looping | 3 graphs, 0 dropouts |
+| Pause while looping | silent within 50 ms; 0 graphs, 0 ringing after 1 s |
+| `npm test`, `npm run test:scripts` | 80/80, 222/222 |
+
+Cost: at most `MAX_TAIL_TIME` seconds of extra graphs. With short loops and long DELAY tails, several previous
+passes can ring at once (e.g. a 1.2 s loop with an 8 s tail keeps ~7 graphs), so very heavy scripts may need a
+lower cap. The real fix is to reuse one effect graph across loop passes (fix-plan item 3), so tails ring with no
+extra graphs.

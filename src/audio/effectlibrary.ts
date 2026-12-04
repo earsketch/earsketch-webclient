@@ -18,9 +18,12 @@ interface WrappedAudioParam {
     linearRampToValueAtTime(value: number, time: number): void
     setBypass(bypass: boolean): void
     getBypass(): boolean
+    // Largest value this parameter takes (its default or any automation point), for estimating tails.
+    getMaxValue(): number
 }
 
-function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (AudioParam | AudioNode)[]) {
+// Started sources are added to `sources` so the owning effect can stop them in `destroy()`.
+function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (AudioParam | AudioNode)[], sources: AudioScheduledSourceNode[]) {
     const bypass = new ConstantSourceNode(context, { offset: defaultValue })
     const automation = new ConstantSourceNode(context, { offset: 0 })
     const automationGate = new GainNode(context, { gain: 1 })
@@ -32,11 +35,15 @@ function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (Au
     }
     bypass.start()
     automation.start()
+    sources.push(bypass, automation)
+    let maxValue = defaultValue
     return {
         setValueAtTime(value: number, time: number) {
+            maxValue = Math.max(maxValue, value)
             automation.offset.setValueAtTime(value - bypass.offset.value, time)
         },
         linearRampToValueAtTime(value: number, time: number) {
+            maxValue = Math.max(maxValue, value)
             automation.offset.linearRampToValueAtTime(value - bypass.offset.value, time)
         },
         setBypass(bypass: boolean) {
@@ -45,8 +52,15 @@ function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (Au
         getBypass() {
             return automationGate.gain.value === 0
         },
+        getMaxValue() {
+            return maxValue
+        },
     }
 }
+
+// Seconds for a feedback loop with the given loop time and gain to decay by 60 dB.
+const decayTime = (loopSeconds: number, feedback: number) =>
+    feedback <= 0 ? 0 : loopSeconds * Math.log(0.001) / Math.log(Math.min(feedback, 0.999))
 
 export class Effect {
     static DEFAULT_PARAM = ""
@@ -60,6 +74,9 @@ export class Effect {
     private out: GainNode
     // This information is needed to determine when all automations are bypassed (to bypass the effect itself).
     automations: Set<string> = new Set()
+    // Every source node this effect started (parameter sources and LFOs). They run until stopped, so
+    // `destroy()` must stop them, or the effect keeps running after its track is cleared.
+    protected sources: AudioScheduledSourceNode[] = []
 
     constructor(context: BaseAudioContext) {
         this.context = context
@@ -79,7 +96,45 @@ export class Effect {
 
     connect(target: AudioNode) { this.out.connect(target) }
 
-    destroy() {}
+    // Start a source node (e.g. an LFO) that runs for the effect's lifetime; `destroy()` stops it.
+    protected startSource(source: AudioScheduledSourceNode) {
+        source.start()
+        this.sources.push(source)
+    }
+
+    // Seconds the effect keeps ringing after its input goes silent (to -60 dB). Most effects have
+    // practically no tail; REVERB and DELAY override this. Callers cap it (see clearAudioGraph).
+    tailTime() {
+        return 0.1
+    }
+
+    // Fade-out before an effect is released, so cutting a ringing tail (e.g. a reverb on the mix track) doesn't click.
+    static RELEASE_TIME = 0.02
+    private destroyed = false
+
+    // Release the effect: fade its output, stop its sources, then disconnect it. Once disconnected, nothing
+    // reaches the destination through it, so its nodes stop being processed and can be garbage-collected.
+    destroy() {
+        if (this.destroyed) return
+        this.destroyed = true
+        const now = this.context.currentTime
+        const end = now + Effect.RELEASE_TIME
+        this.out.gain.cancelScheduledValues(now)
+        this.out.gain.setValueAtTime(this.out.gain.value, now)
+        this.out.gain.linearRampToValueAtTime(0, end)
+        for (const source of this.sources) {
+            source.stop(end)
+        }
+        // Disconnect slightly after the fade has finished on the audio thread.
+        window.setTimeout(() => {
+            this.input.disconnect()
+            this.out.disconnect()
+            this.release()
+        }, (Effect.RELEASE_TIME + 0.05) * 1000)
+    }
+
+    // Free resources beyond the node graph. Called once, after the effect is disconnected.
+    protected release() {}
 
     static scale(parameter: string, value: number) {
         return (this.PARAMETERS[parameter].scale ?? (x => x))(value, this.PARAMETERS[parameter])
@@ -88,7 +143,7 @@ export class Effect {
     setupParam(name: string, ...controls: (AudioParam | AudioNode)[]) {
         const effectType = this.constructor as typeof Effect
         const defaultValue = effectType.scale(name, effectType.PARAMETERS[name].default)
-        this.parameters[name] = makeParam(this.context, defaultValue, controls)
+        this.parameters[name] = makeParam(this.context, defaultValue, controls, this.sources)
     }
 
     updateBypass() {
@@ -160,6 +215,12 @@ export class DelayEffect extends MixableEffect {
 
         this.setupParam("DELAY_TIME", delay.delayTime)
         this.setupParam("DELAY_FEEDBACK", feedback.gain)
+    }
+
+    // Matches a measured 3.9 s at the defaults (300 ms, -5 dB).
+    override tailTime() {
+        const time = this.parameters.DELAY_TIME.getMaxValue()
+        return time + decayTime(time, this.parameters.DELAY_FEEDBACK.getMaxValue())
     }
 }
 
@@ -307,8 +368,8 @@ export class ChorusEffect extends MixableEffect {
         const lfo = new OscillatorNode(context)
         const lfoGain = new GainNode(context)
         // Only the first delay node (voice) is active initially.
-        const voiceGains = inputDelayGain.map((g, i) => makeParam(context, i === 0 ? 1 : 0, [g.gain]))
-        lfo.start()
+        const voiceGains = inputDelayGain.map((g, i) => makeParam(context, i === 0 ? 1 : 0, [g.gain], this.sources))
+        this.startSource(lfo)
         lfo.connect(lfoGain)
         for (let i = 0; i < ChorusEffect.MAX_VOICES; i++) {
             this.input.connect(inputDelay[i])
@@ -338,6 +399,9 @@ export class ChorusEffect extends MixableEffect {
             getBypass() {
                 return voiceGains[0].getBypass()
             },
+            getMaxValue() {
+                return ChorusEffect.MAX_VOICES
+            },
         }
         this.setupParam("CHORUS_RATE", lfo.frequency)
         this.setupParam("CHORUS_MOD", lfoGain.gain)
@@ -360,7 +424,7 @@ export class FlangerEffect extends MixableEffect {
         const lfo = new OscillatorNode(context)
         // Pre-Refactor comment: "FIXED!? No parameter to change this??"
         const lfoGain = new GainNode(context, { gain: 0.003 })
-        lfo.start()
+        this.startSource(lfo)
         this.input.connect(inputDelay)
         lfo.connect(lfoGain)
         // LFO controls the delay time of the delay element
@@ -394,7 +458,7 @@ export class PhaserEffect extends MixableEffect {
         const shortDelay = new DelayNode(context, { delayTime: 1 / context.sampleRate })
         // Pre-Refactor comment: "FIXED!? No parameter to change this??"
         const lfoGain = new GainNode(context, { gain: 300 })
-        lfo.start()
+        this.startSource(lfo)
         lfo.connect(lfoGain)
         let lastNode = this.input
         for (const filter of allpass) {
@@ -430,7 +494,7 @@ export class TremoloEffect extends MixableEffect {
         const feedback = new GainNode(context, { gain: 0.2 }) // "Some initial value"
         const shortDelay = new DelayNode(context, { delayTime: 1 / context.sampleRate })
         const inputGain = new GainNode(context)
-        lfo.start()
+        this.startSource(lfo)
         this.input.connect(inputGain)
         lfo.connect(lfoGain)
         inputGain.connect(this.output)
@@ -490,14 +554,11 @@ export class PitchshiftEffect extends MixableEffect {
         this.setupParam("PITCHSHIFT_SHIFT", this.shifter.parameters.get("shift")!)
     }
 
-    override destroy() {
-        if (this.shifter) {
-            this.shifter.port.postMessage("destroy")
-            this.shifter.disconnect()
-            this.shifter = null
-        } else {
-            console.error("destroy() called twice; should never happen.")
-        }
+    protected override release() {
+        // Free the WASM shifters in the worklet.
+        this.shifter!.port.postMessage("destroy")
+        this.shifter!.disconnect()
+        this.shifter = null
     }
 }
 
@@ -523,7 +584,7 @@ export class RingmodEffect extends MixableEffect {
         // Pre-Refactor commment: "FIXED!? Looks like we don't need to control depth of ring modulation"
         const ringGain = new GainNode(context, { gain: 1.0 })
         const inputGain = new GainNode(context)
-        lfo.start()
+        this.startSource(lfo)
         this.input.connect(inputGain)
         lfo.connect(ringGain)
         inputGain.connect(this.output)
@@ -574,6 +635,12 @@ export class ReverbEffect extends MixableEffect {
 
         this.setupParam("REVERB_TIME", ...reverb.combFilters.map((f: any) => f.resonance))
         this.setupParam("REVERB_DAMPFREQ", ...reverb.combFilters.map((f: any) => f.dampening))
+    }
+
+    // REVERB_TIME sets the comb filter feedback. The 55 ms loop time is fitted to measured tails (0.8 s at the
+    // default, 1.7 s at the maximum) with some margin: it gives 1.1 s and 1.7 s.
+    override tailTime() {
+        return decayTime(0.055, this.parameters.REVERB_TIME.getMaxValue())
     }
 }
 
