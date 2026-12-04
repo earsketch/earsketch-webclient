@@ -1143,6 +1143,15 @@
     "setEffect2": {
       "description": "Bu funktsiya belgilangan trek raqamiga effekt qo'llaydi. setEffect() ning boshqa versiyasidan farqli o'laroq, vaqt o'tishi bilan effekt parametrining qiymatini o'zgartiradigan zarfni sozlash uchun qo'shimcha argumentlar mavjud. setEffect() bilan foydalanish mumkin boʻlgan barcha effektlar haqida batafsil maʼlumot olish uchun oʻquv dasturiga qarang: <a href='#' onclick='event.preventDefault(); loadCurriculumChapter(\"/en/v1/every-effect-explained-in-detail.html\")'>Har Bir Effektning Batafsil Tavsifi</a>",
       "parameters": {
+        "track": {
+          "description": "Effektni joylashtirish uchun trek (yoki uni barcha treklarga qo'llash uchun MIX_TRACK)"
+        },
+        "type": {
+          "description": "Variantlar: BANDPASS, XOR, KOMPRESSOR, DELAY, DISTORTION, EQ3BAND, FILTER, FLANGER, PAN, PASER, PITCHHIFT, REVERB, RINGMOD, TREMOLO, VOLUME yoki WAH"
+        },
+        "parameter": {
+          "description": "EffektType-ning qaysi parametri uchun zarf yaratilishini ko'rsatuvchi konstanta. (effekt parametrlarining to'liq ro'yxati uchun o'quv dasturining yon paneliga qarang: <a href='#' onclick='event.preventDefault(); loadCurriculumChapter(\"/en/v1/every-effect-explained-in-detail.html\")'>Har Bir Effektning Batafsil Tavsifi</a>.)"
+        },
         "startValue": {
           "description": "Effekt zarfining boshidagi effekt parametrining qiymati"
         },
