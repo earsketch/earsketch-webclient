@@ -137,3 +137,26 @@ es_save() { pw click .cm-content >/dev/null; pw press Control+s >/dev/null; }
 # Long tasks summary since a performance.now() timestamp.
 es_now() { pw --raw eval "performance.now()"; }
 es_longtasks() { pw --raw eval "JSON.stringify(window.__es.longTasksSince($1))"; }
+
+# Output level trace: es_trace SECONDS [STEP_MS] -> one line per step, "seconds dB" of the output RMS,
+# starting now.
+es_trace() {
+    pw --raw eval "(async () => {
+        const es = window.__es, c = es.ctx, step = ${2:-100}, out = []
+        const end = performance.now() + ${1:-10} * 1000, t0 = c.currentTime
+        while (performance.now() < end) {
+            const p = es.probe()
+            out.push((c.currentTime - t0).toFixed(2) + ' ' + (p.rms > 0 ? (20 * Math.log10(p.rms)).toFixed(1) : '-inf'))
+            await new Promise(r => setTimeout(r, step))
+        }
+        return out.join('\\n')
+    })()"
+}
+
+# Loop-point level trace through the app's player (see loop_check.js):
+# es_loopcheck '{ seconds: 20, step: 100, selection: [2, 4] }' -> JSON [[seconds, dB], ...]
+es_loopcheck() {
+    local code
+    code=$(grep -v '^//' "$DIR/loop_check.js")
+    pw --raw eval "($code)(${1:-{\}})"
+}
