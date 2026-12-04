@@ -67,26 +67,26 @@ export const Metronome = ({ beat, hasBuffer, useMetro, startRecording }: { beat:
             } else {
                 return <button className="text-3xl"
                     onClick={() => { recorder.stopRecording(); setState("") }}
-                    aria-label={t("ariaDescriptors.recorder.stopRecording")}>
+                    aria-label={t("ariaDescriptors:recorder.stopRecording")}>
                     <i className="icon icon-recording blink recording" />
                 </button>
             }
         } else if (state === "preview") {
             return <button className="text-3xl"
                 onClick={() => { recorder.stopPreview(); setState("") }}
-                aria-label={t("ariaDescriptors.recorder.stopPreview")}>
+                aria-label={t("ariaDescriptors:recorder.stopPreview")}>
                 <i className="icon icon-stop2" />
             </button>
         } else if (hasBuffer) {
             return <button className="text-3xl"
                 onClick={() => { recorder.startPreview(() => setState("")); setState("preview") }}
-                aria-label={t("ariaDescriptors.recorder.startPreview")}>
+                aria-label={t("ariaDescriptors:recorder.startPreview")}>
                 <i className="icon icon-play4" />
             </button>
         } else {
             return <button className="text-3xl"
                 onClick={() => { startRecording(); setState("record") }}
-                aria-label={t("ariaDescriptors.recorder.startRecording")}>
+                aria-label={t("ariaDescriptors:recorder.startRecording")}>
                 <i className="icon icon-recording" />
             </button>
         }
