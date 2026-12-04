@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Output clipping test</title>
+<style>
+    body { font: 15px system-ui, sans-serif; margin: 16px; max-width: 760px; background: #fff; color: #111; }
+    button { font: inherit; padding: 6px 12px; margin: 4px 6px 4px 0; }
+    .row { margin: 10px 0; }
+    .warn { background: #fff4d6; padding: 8px 12px; border-left: 4px solid #e0a800; }
+    code { background: #f2f2f2; padding: 0 3px; }
+</style>
+</head>
+<body>
+<h1>Does this browser's output hard-clip above full scale?</h1>
+<p class="warn">Turn your volume <b>down</b> first. B and E are louder than full scale if your system doesn't clip them.</p>
+<p>
+    Web Audio never clips inside the graph. The question is what happens at the speakers. Compare <b>B</b> with
+    <b>A</b> and <b>C</b>:
+    if B sounds like <b>C</b> (buzzy, like a square wave), the output hard-clips at full scale.
+    If B sounds like a <b>louder A</b> (still a smooth tone), something after the browser has headroom (for
+    example, the system volume is applied before the final conversion), and EarSketch playback isn't clipped on
+    this setup.
+</p>
+<div class="row"><b>Sine, 220 Hz</b><br>
+    <button data-play="A">A: full scale (1.0), clean</button>
+    <button data-play="B">B: 2x full scale, sent to the speakers as is</button>
+    <button data-play="C">C: 2x full scale, hard-clipped inside the page</button>
+</div>
+<div class="row"><b>DUBSTEP_BASS_WOBBLE_001</b> (loads from the sound library)<br>
+    <button data-play="D">D: original</button>
+    <button data-play="E">E: 22x (like 22 stacked tracks), sent as is</button>
+    <button data-play="F">F: 22x, hard-clipped inside the page</button>
+</div>
+<div class="row"><b>RD_UK_HOUSE_MAINBEAT_21</b> (drums show clipping more than a distorted bass)<br>
+    <button data-play="G">G: original</button>
+    <button data-play="H">H: 4x, sent as is</button>
+    <button data-play="I">I: 4x, hard-clipped inside the page</button>
+</div>
+<div class="row"><button data-play="stop">Stop</button> <span id="status"></span></div>
+<p>
+    C, F and I use a <code>WaveShaperNode</code> with the curve <code>[-1, 1]</code>, which passes the signal through
+    unchanged between -1 and 1 and clamps everything outside, exactly what a hard clip at full scale does.
+    Each clip is 3 seconds.
+</p>
+<script type="module">
+import { getSound } from "/src/app/audiolibrary.ts"
+
+const ctx = new AudioContext()
+const status = document.getElementById("status")
+let playing = []
+const buffers = {}
+
+function stop() {
+    for (const n of playing) { try { n.stop() } catch {} }
+    playing = []
+}
+
+async function load(name) {
+    if (!buffers[name]) {
+        status.textContent = `loading ${name}...`
+        buffers[name] = (await getSound(name)).buffer
+        status.textContent = ""
+    }
+    return buffers[name]
+}
+
+// Hard clip at +/-1: a 2-point identity curve, clamped outside [-1, 1].
+const hardClip = () => new WaveShaperNode(ctx, { curve: new Float32Array([-1, 1]) })
+
+async function play(id) {
+    stop()
+    if (id === "stop") return
+    await ctx.resume()
+    const t = ctx.currentTime + 0.05
+    let source
+    if ("ABC".includes(id)) {
+        source = new OscillatorNode(ctx, { frequency: 220 })
+    } else {
+        const name = "DEF".includes(id) ? "DUBSTEP_BASS_WOBBLE_001" : "RD_UK_HOUSE_MAINBEAT_21"
+        source = new AudioBufferSourceNode(ctx, { buffer: await load(name) })
+    }
+    const gain = { A: 1, B: 2, C: 2, D: 1, E: 22, F: 22, G: 1, H: 4, I: 4 }[id]
+    let node = source.connect(new GainNode(ctx, { gain }))
+    if ("CFI".includes(id)) node = node.connect(hardClip())
+    node.connect(ctx.destination)
+    source.start(t)
+    source.stop(t + 3)
+    playing.push(source)
+    status.textContent = `playing ${id}`
+    source.onended = () => { if (status.textContent === `playing ${id}`) status.textContent = "" }
+}
+
+for (const b of document.querySelectorAll("[data-play]")) b.onclick = () => play(b.dataset.play)
+</script>
+</body>
+</html>

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Effect cost benchmark</title>
+<style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #fff; color: #111; }
+    table { border-collapse: collapse; margin: 8px 0 24px; }
+    th, td { padding: 3px 10px; border-bottom: 1px solid #ddd; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    .bar { display: inline-block; height: 10px; background: #2563eb; vertical-align: middle; }
+</style>
+</head>
+<body>
+<h1>Effect cost benchmark</h1>
+<p>
+    Renders the real effect classes from <code>src/audio/effectlibrary.ts</code> in an OfflineAudioContext and times
+    the render. Each case puts <i>N</i> copies in parallel behind one stereo noise source, subtracts a
+    source-only baseline, and divides by <i>N</i>. The result is render-thread time per second of audio for one copy.
+    Run it from the dev server: <code>/tests/manual/audio-performance/bench/effect-bench.html</code>.
+    Query options: <code>?n=20&amp;seconds=20&amp;reps=5&amp;nodes=1&amp;effects=1</code>.
+</p>
+<button id="run">Run</button>
+<pre id="status"></pre>
+<div id="out"></div>
+<script type="module">
+import {
+    BandpassEffect, ChorusEffect, CompressorEffect, DelayEffect, DistortionEffect, Eq3BandEffect, FilterEffect,
+    FlangerEffect, PanEffect, PhaserEffect, PitchshiftEffect, ReverbEffect, RingmodEffect, TremoloEffect,
+    VolumeEffect, WahEffect,
+} from "/src/audio/effectlibrary.ts"
+import pitchshiftWorkletURL from "/lib/pitchshift/worklet.js?url"
+
+const EFFECTS = {
+    VOLUME: VolumeEffect, PAN: PanEffect, COMPRESSOR: CompressorEffect, DISTORTION: DistortionEffect,
+    WAH: WahEffect, PITCHSHIFT: PitchshiftEffect, FILTER: FilterEffect, DELAY: DelayEffect,
+    BANDPASS: BandpassEffect, TREMOLO: TremoloEffect, RINGMOD: RingmodEffect, FLANGER: FlangerEffect,
+    PHASER: PhaserEffect, EQ3BAND: Eq3BandEffect, REVERB: ReverbEffect, CHORUS: ChorusEffect,
+}
+
+const q = new URLSearchParams(location.search)
+const N = +(q.get("n") ?? 20)              // copies per case
+const SECONDS = +(q.get("seconds") ?? 20)  // rendered audio per case
+const REPS = +(q.get("reps") ?? 5)         // timed renders per case (median is reported)
+const RUN_NODES = q.get("nodes") !== "0"
+const RUN_EFFECTS = q.get("effects") !== "0"
+const RATE = 44100
+
+const status = document.getElementById("status")
+const log = msg => { status.textContent += msg + "\n" }
+
+let noise
+function noiseBuffer(ctx) {
+    if (!noise) {
+        // 2 s of stereo noise, looped: keeps every node busy (silent inputs can be skipped by the engine).
+        noise = new AudioBuffer({ numberOfChannels: 2, length: RATE * 2, sampleRate: RATE })
+        for (let c = 0; c < 2; c++) {
+            const d = noise.getChannelData(c)
+            for (let i = 0; i < d.length; i++) d[i] = Math.random() * 0.2 - 0.1
+        }
+    }
+    const src = new AudioBufferSourceNode(ctx, { buffer: noise, loop: true })
+    src.start()
+    return src
+}
+
+// Only the pitchshift cases load the worklet: every context gets its own copy of the WASM module, and after
+// many contexts Chrome sometimes fails to register the processor (the node constructor then throws; see timeRender).
+async function newContext(worklet, length = RATE * SECONDS) {
+    const ctx = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate: RATE })
+    if (worklet) await ctx.audioWorklet.addModule(pitchshiftWorkletURL)
+    return ctx
+}
+
+// Build one effect the way buildEffectGraph does for a script that sets the default parameter once.
+function buildEffect(ctx, Type) {
+    const fx = new Type(ctx)
+    const p = Type.DEFAULT_PARAM
+    fx.automations.add(p)
+    fx.parameters[p].setValueAtTime(Type.scale(p, Type.PARAMETERS[p].default), 0)
+    fx.updateBypass()
+    return fx
+}
+
+// build(ctx, src, sum) wires up N copies of the thing being measured.
+async function timeRender(build) {
+    for (let attempt = 0; ; attempt++) {
+        const ctx = await newContext(build.worklet)
+        const src = noiseBuffer(ctx)
+        const sum = new GainNode(ctx, { gain: 1 / Math.max(N, 1) })
+        sum.connect(ctx.destination)
+        src.connect(sum)
+        try {
+            build(ctx, src, sum)
+        } catch (e) {
+            // Retry a few times on a fresh context if the worklet processor failed to register.
+            if (!build.worklet || attempt >= 4) throw e
+            await new Promise(resolve => setTimeout(resolve, 2000))
+            continue
+        }
+        const t0 = performance.now()
+        await ctx.startRendering()
+        return performance.now() - t0
+    }
+}
+
+const median = xs => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] }
+
+async function measure(build) {
+    await timeRender(build) // warm-up
+    const times = []
+    for (let i = 0; i < REPS; i++) times.push(await timeRender(build))
+    return median(times)
+}
+
+// Node micro-benchmarks. Processing nodes run as N parallel copies fed by the source; "audio-rate" variants
+// share one ConstantSourceNode driving the parameter of every copy, so the cost is the param handling itself.
+const NODE_CASES = {
+    "GainNode (fixed)": (ctx, src, sum) => { for (let i = 0; i < N; i++) src.connect(new GainNode(ctx, { gain: 0.5 })).connect(sum) },
+    "GainNode (audio-rate gain)": (ctx, src, sum) => {
+        const drive = new ConstantSourceNode(ctx, { offset: 0.5 }); drive.start()
+        for (let i = 0; i < N; i++) { const g = new GainNode(ctx, { gain: 0 }); drive.connect(g.gain); src.connect(g).connect(sum) }
+    },
+    "ConstantSourceNode": (ctx, src, sum) => { for (let i = 0; i < N; i++) { const c = new ConstantSourceNode(ctx, { offset: 0.001 }); c.start(); c.connect(sum) } },
+    "AudioBufferSourceNode (stereo)": (ctx, src, sum) => { for (let i = 0; i < N; i++) noiseBuffer(ctx).connect(sum) },
+    "OscillatorNode": (ctx, src, sum) => { for (let i = 0; i < N; i++) { const o = new OscillatorNode(ctx, { frequency: 3 }); o.start(); o.connect(sum) } },
+    "DelayNode (fixed)": (ctx, src, sum) => { for (let i = 0; i < N; i++) src.connect(new DelayNode(ctx, { delayTime: 0.01 })).connect(sum) },
+    "DelayNode (audio-rate delayTime)": (ctx, src, sum) => {
+        const drive = new ConstantSourceNode(ctx, { offset: 0.01 }); drive.start()
+        for (let i = 0; i < N; i++) { const d = new DelayNode(ctx, { delayTime: 0 }); drive.connect(d.delayTime); src.connect(d).connect(sum) }
+    },
+    "BiquadFilterNode (fixed)": (ctx, src, sum) => { for (let i = 0; i < N; i++) src.connect(new BiquadFilterNode(ctx, { frequency: 1000 })).connect(sum) },
+    "BiquadFilterNode (audio-rate frequency)": (ctx, src, sum) => {
+        const drive = new ConstantSourceNode(ctx, { offset: 1000 }); drive.start()
+        for (let i = 0; i < N; i++) { const f = new BiquadFilterNode(ctx, { frequency: 0 }); drive.connect(f.frequency); src.connect(f).connect(sum) }
+    },
+    // LFO-driven: the parameter changes every sample, as in PHASER, CHORUS, FLANGER, TREMOLO (one shared LFO).
+    "BiquadFilterNode (LFO-driven frequency)": (ctx, src, sum) => {
+        const lfo = new OscillatorNode(ctx, { frequency: 0.5 }); lfo.start()
+        const depth = new GainNode(ctx, { gain: 300 }); lfo.connect(depth)
+        const center = new ConstantSourceNode(ctx, { offset: 1000 }); center.start()
+        for (let i = 0; i < N; i++) { const f = new BiquadFilterNode(ctx, { frequency: 0 }); depth.connect(f.frequency); center.connect(f.frequency); src.connect(f).connect(sum) }
+    },
+    "DelayNode (LFO-driven delayTime)": (ctx, src, sum) => {
+        const lfo = new OscillatorNode(ctx, { frequency: 0.5 }); lfo.start()
+        const depth = new GainNode(ctx, { gain: 0.003 }); lfo.connect(depth)
+        const center = new ConstantSourceNode(ctx, { offset: 0.01 }); center.start()
+        for (let i = 0; i < N; i++) { const d = new DelayNode(ctx, { delayTime: 0 }); depth.connect(d.delayTime); center.connect(d.delayTime); src.connect(d).connect(sum) }
+    },
+    "GainNode (LFO-driven gain)": (ctx, src, sum) => {
+        const lfo = new OscillatorNode(ctx, { frequency: 0.5 }); lfo.start()
+        for (let i = 0; i < N; i++) { const g = new GainNode(ctx, { gain: 0.5 }); lfo.connect(g.gain); src.connect(g).connect(sum) }
+    },
+    "WaveShaperNode": (ctx, src, sum) => {
+        const curve = new Float32Array(4096).map((_, i) => Math.tanh((i / 2048 - 1) * 3))
+        for (let i = 0; i < N; i++) src.connect(new WaveShaperNode(ctx, { curve })).connect(sum)
+    },
+    "DynamicsCompressorNode": (ctx, src, sum) => { for (let i = 0; i < N; i++) src.connect(new DynamicsCompressorNode(ctx)).connect(sum) },
+    "ChannelMergerNode (2 in)": (ctx, src, sum) => { for (let i = 0; i < N; i++) { const m = new ChannelMergerNode(ctx, { numberOfInputs: 2 }); src.connect(m, 0, 0); src.connect(m, 0, 1); m.connect(sum) } },
+    "AudioWorkletNode (pitchshifter)": (ctx, src, sum) => {
+        for (let i = 0; i < N; i++) src.connect(new AudioWorkletNode(ctx, "pitchshifter", { channelCount: 1, channelCountMode: "explicit" })).connect(sum)
+    },
+}
+
+const EFFECT_CASES = Object.fromEntries(Object.entries(EFFECTS).map(([name, Type]) =>
+    [name, (ctx, src, sum) => { for (let i = 0; i < N; i++) { const fx = buildEffect(ctx, Type); src.connect(fx.input); fx.connect(sum) } }]))
+
+// Count nodes created per copy by wrapping the AudioNode constructors used in effectlibrary.ts.
+function countNodes(Type) {
+    return newContext(Type === PitchshiftEffect, 128).then(ctx => {
+        let count = 0
+        const names = ["GainNode", "DelayNode", "BiquadFilterNode", "OscillatorNode", "ConstantSourceNode",
+            "DynamicsCompressorNode", "WaveShaperNode", "ChannelMergerNode", "ChannelSplitterNode", "AudioWorkletNode"]
+        const saved = {}
+        for (const n of names) {
+            saved[n] = window[n]
+            window[n] = class extends saved[n] { constructor(...a) { super(...a); count++ } }
+        }
+        const create = ["createGain", "createDelay", "createBiquadFilter", "createOscillator", "createWaveShaper", "createChannelMerger", "createChannelSplitter"]
+        const savedCreate = {}
+        for (const c of create) {
+            savedCreate[c] = BaseAudioContext.prototype[c]
+            BaseAudioContext.prototype[c] = function (...a) { count++; return savedCreate[c].apply(this, a) }
+        }
+        try { buildEffect(ctx, Type) } finally {
+            Object.assign(window, saved)
+            Object.assign(BaseAudioContext.prototype, savedCreate)
+        }
+        return count
+    })
+}
+
+async function runSection(title, cases, extra) {
+    log(`${title}: ${Object.keys(cases).length} cases`)
+    const baseline = await measure(() => {})
+    const rows = []
+    for (const [name, build] of Object.entries(cases)) {
+        build.worklet = /pitch/i.test(name)
+        let t
+        try { t = await measure(build) } catch (e) {
+            log(`  ${name}: ERROR ${e.message}`)
+            rows.push({ name, ms_per_audio_s: NaN, copies_per_core: null, error: e.message })
+            continue
+        }
+        const perCopy = (t - baseline) / N / SECONDS // ms of render time per copy per second of audio
+        const row = { name, ms_per_audio_s: +perCopy.toFixed(3), copies_per_core: perCopy > 0 ? Math.round(1000 / perCopy) : null, ...(extra ? await extra(name) : {}) }
+        rows.push(row)
+        log(`  ${name}: ${row.ms_per_audio_s} ms/s`)
+    }
+    rows.sort((a, b) => (b.ms_per_audio_s || 0) - (a.ms_per_audio_s || 0))
+    render(title, rows, baseline)
+    return { baseline_ms: +baseline.toFixed(1), rows }
+}
+
+function render(title, rows, baseline) {
+    const max = Math.max(...rows.map(r => r.ms_per_audio_s || 0))
+    const extraCols = Object.keys(rows.find(r => !r.error) ?? rows[0]).filter(k => !["name", "ms_per_audio_s", "copies_per_core"].includes(k))
+    const html = `<h2>${title}</h2><p>Baseline (source only): ${baseline.toFixed(1)} ms for ${SECONDS} s of audio.</p>
+        <table><tr><th>Case</th><th>ms render time per second of audio</th><th></th><th>copies per core (realtime)</th>${extraCols.map(c => `<th>${c}</th>`).join("")}</tr>
+        ${rows.map(r => `<tr><td>${r.name}</td><td>${r.ms_per_audio_s.toFixed(3)}</td>
+            <td style="text-align:left"><span class="bar" style="width:${Math.max(0, r.ms_per_audio_s / max * 240)}px"></span></td>
+            <td>${r.copies_per_core ?? "-"}</td>${extraCols.map(c => `<td>${r[c]}</td>`).join("")}</tr>`).join("")}</table>`
+    document.getElementById("out").insertAdjacentHTML("beforeend", html)
+}
+
+async function run() {
+    document.getElementById("run").disabled = true
+    status.textContent = ""
+    document.getElementById("out").innerHTML = ""
+    log(`N=${N} copies, ${SECONDS} s of audio, ${REPS} reps (median), ${RATE} Hz, ${navigator.userAgent}`)
+    const results = { n: N, seconds: SECONDS, reps: REPS, userAgent: navigator.userAgent, hardwareConcurrency: navigator.hardwareConcurrency }
+    if (RUN_NODES) results.nodes = await runSection("Single node types", NODE_CASES)
+    if (RUN_EFFECTS) results.effects = await runSection("Effects", EFFECT_CASES, async name => ({ nodes: await countNodes(EFFECTS[name]) }))
+    log("done")
+    window.benchResults = results
+    document.getElementById("run").disabled = false
+    return results
+}
+
+document.getElementById("run").onclick = run
+window.runBench = run
+</script>
+</body>
+</html>
