@@ -1143,6 +1143,15 @@
     "setEffect2": {
       "description": "Owe eta go nagamon gikinawaajibii’ igan.Gaawiin noon iwedi bezhig setEffect(), geyaabi ayaawan aanjichigewinan ani - aanji - meshkojishkaa endasing gegoo.Nawaj geyaabi gikendamowin omaa ge - onji - gikendaman setEffect(), inaabin ozhichigewining: <a href='#' onclick = 'event.preventDefault(); loadCurriculumChapter(\"/en/v1/every-effect-explained-in-detail.html\")'>Every Effect Explained in Detail</a>",
       "parameters": {
+        "track": {
+          "description": "Nagamon gaa - aanjitooyan(gaye MIX_TRACK mii omaa ge - dazhi - aanjitooyan)"
+        },
+        "type": {
+          "description": "Options: BANDPASS, CHORUS, COMPRESSOR, DELAY, DISTORTION, EQ3BAND, FILTER, FLANGER, PAN, PHASER, PITCHSHIFT, REVERB, RINGMOD, TREMOLO, VOLUME, or WAH"
+        },
+        "parameter": {
+          "description": "Constant indicating which parameter of the effectType to create the envelope for. (See <a href='#' onclick='event.preventDefault(); loadCurriculumChapter(\"/en/v1/every-effect-explained-in-detail.html\")'>Every Effect Explained in Detail</a> in the curriculum sidebar for a complete list of effect parameters.)"
+        },
         "startValue": {
           "description": "Value of effect parameter at beginning of effect envelope"
         },

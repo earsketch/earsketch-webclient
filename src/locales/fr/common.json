@@ -1143,6 +1143,15 @@
     "setEffect2": {
       "description": "Cette fonction applique un effet à un numéro de piste spécifié. Contrairement à l'autre version de setEffect(), il y a des arguments supplémentaires pour définir une enveloppe qui change la valeur d'un paramètre d'effet au fil du temps. Pour des informations détaillées sur tous les effets disponibles à utiliser avec setEffect(), veuillez consulter le curriculum : <a href='#' onclick='event.preventDefault(); loadCurriculumChapter(\"/en/v1/every-effect-explained-in-detail.html\")'>Tous les effets expliqués en détail</a>",
       "parameters": {
+        "track": {
+          "description": "Piste sur laquelle placer l'effet (ou MIX_TRACK pour l'appliquer à toutes les pistes)"
+        },
+        "type": {
+          "description": "Constante d'effet : BANDPASS, CHORUS, COMPRESSOR, DELAY, DISTORTION, EQ3BAND, FILTER, FLANGER, PAN, PHASER, PITCHSHIFT, REVERB, RINGMOD, TREMOLO, VOLUME ou WAH"
+        },
+        "parameter": {
+          "description": "Constante indiquant quel paramètre de effectType pour lequel créer l'enveloppe. (Voir <a href='#' onclick='event.preventDefault(); loadCurriculumChapter(\"/en/v1/every-effect-explained-in-detail.html\")'>Tous les effets expliqués en détail</a> dans la barre latérale du curriculum pour une liste complète des paramètres d'effet.)"
+        },
         "startValue": {
           "description": "Valeur du paramètre d'effet au début de l'enveloppe d'effet"
         },

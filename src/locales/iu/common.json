@@ -1143,6 +1143,15 @@
     "setEffect2": {
       "description": "ᑖᑉᓱᒪ ᐊᐅᓚᓂᖓ ᐊᑐᒐᐅᔪᖅ ᓂᐱᓕᐅᕈᑎᐅᑉ ᓈᓴᐅᑎᖏᓐᓄᑦ. ᐊᓯᖏᑎᑑᖏᑐᖅ ᐋᕿᒃᑕᐅᓯᒪᑉᓗᓐᓂ ᐅᑯᐊᑎᑐᑦ(), ᐊᓯᖏᓐᓂᑦ ᐃᓱᒪᒋᔭᐅᓯᒪᔪᖃᕋᓗᐊᕐᓗᓐᓂ ᐊᓯᐊᖑᕈᑎᓐᓂᒃ ᐊᒃᑐᐃᓂᖏᑕ ᑭᔨᓕᖃᕐᓂᖏᓐᓄᑦ. ᑐᑭᓯᑲᓂᕈᑎᑦ ᐊᒃᑐᐃᓂᖏᓐᓄᑦ ᑕᒻᓇ ᐊᑐᒐᐅᓗᓐᓂ (), ᑕᑯᒋᐊᕐᓗᒋᑦ ᐃᓕᓐᓂᐊᕈᑎᑦ: <a href='#' onclick='event.preventDefault(); loadCurriculumChapter(\"/en/v1/every-effect-explained-in-detail.html\")'>ᖃᓄᐃᓕᐅᕐᓂᓗᒃᑖᖏᑦ ᐅᓂᑉᑳᖅᓯᒪᕗᑦ</a>",
       "parameters": {
+        "track": {
+          "description": "ᓂᐱᐅᑉ ᐊᒃᑐᐃᓂᖏᓐᓄᑦ ᐃᓕᔭᐅᓂᐊᖅᑐᖅ (ᐊᑯᑕᐅᓗᓂᓘᓐᓃᑦ ᓂᐱᓕᐅᖅᓯᒪᔪᖅ ᑕᒪᐃᓐᓄᑦ ᑐᓵᕐᓈᒐᐅᓂᐊᖅᑐᓐᓄᑦ)"
+        },
+        "type": {
+          "description": "Options: BANDPASS, CHORUS, COMPRESSOR, DELAY, DISTORTION, EQ3BAND, FILTER, FLANGER, PAN, PHASER, PITCHSHIFT, REVERB, RINGMOD, TREMOLO, VOLUME, or WAH"
+        },
+        "parameter": {
+          "description": "Constant indicating which parameter of the effectType to create the envelope for. (See <a href='#' onclick='event.preventDefault(); loadCurriculumChapter(\"/en/v1/every-effect-explained-in-detail.html\")'>Every Effect Explained in Detail</a> in the curriculum sidebar for a complete list of effect parameters.)"
+        },
         "startValue": {
           "description": "Value of effect parameter at beginning of effect envelope"
         },
