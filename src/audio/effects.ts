@@ -28,11 +28,18 @@ export const EFFECT_MAP: { [key: string]: typeof Effect } = {
     REVERB: ReverbEffect,
 }
 
-// Build audio node graph and schedule automation.
+// Build an audio node graph for a track's effects and schedule its automation from `startTime` to `endTime`.
 export function buildEffectGraph(
     context: BaseAudioContext, track: Track, tempoMap: TempoMap,
-    startTime: number, waStartTime: number, bypassedEffects: string[]
+    startTime: number, endTime: number, waStartTime: number, bypassedEffects: string[]
 ) {
+    const graph = createEffectGraph(context, track, bypassedEffects)
+    scheduleAutomation(graph.effects, track, tempoMap, startTime, endTime, waStartTime)
+    return graph
+}
+
+// Build the audio node graph for a track's effects, without scheduling any automation.
+export function createEffectGraph(context: BaseAudioContext, track: Track, bypassedEffects: string[]) {
     esconsole("Building audio node graph", "debug")
 
     // Only one effect is needed per automation track.
@@ -65,8 +72,39 @@ export function buildEffectGraph(
         const node = new EffectType(context)
         lastNode.connect(node.input)
 
-        for (const [parameter, envelope] of Object.entries(automations)) {
+        for (const parameter of Object.keys(automations)) {
             node.automations.add(parameter)
+            // Bypass parameter automation if requested
+            const fullName = effect + "-" + parameter
+            if (bypassedEffects.includes(fullName)) {
+                esconsole("Bypassed effect: " + fullName, "debug")
+                node.parameters[parameter].setBypass(true)
+            }
+        }
+        node.updateBypass()
+        effects[effect] = node
+        lastNode = node
+    }
+
+    return { effects, input: firstNode, output: lastNode }
+}
+
+// Schedule a track's effect automation for one stretch of playback: song time `startTime` to `endTime`,
+// with `startTime` heard at context time `waStartTime`.
+// Nothing is scheduled after `endTime`, so a loop can schedule each pass on the same effects:
+// a ramp that crosses the loop end stops at the value it reaches there, and the next pass starts from its own
+// starting value at that same moment.
+export function scheduleAutomation(
+    effects: { [key: string]: Effect }, track: Track, tempoMap: TempoMap,
+    startTime: number, endTime: number, waStartTime: number
+) {
+    const endTimeWA = waStartTime + endTime - startTime
+    for (const [effect, automations] of Object.entries(track.effects)) {
+        if (effect === "TEMPO") continue
+        const EffectType = EFFECT_MAP[effect]
+        const node = effects[effect]
+
+        for (const [parameter, envelope] of Object.entries(automations)) {
             const param = node.parameters[parameter]
 
             // Find most recent point and upcoming point. (Ignore earlier points.)
@@ -81,40 +119,40 @@ export function buildEffectGraph(
             }
 
             let lastShape = prevPoint.shape
-            let value = prevPoint.value
+            // Scale values from the ranges the user passes into the API to the ranges our Web Audio nodes expect.
+            let lastValue = EffectType.scale(parameter, prevPoint.value)
             if (lastShape === "linear" && nextPoint !== undefined) {
-                // Interpolate between previous point and next point.
+                // Interpolate between previous point and next point, in scaled units: Web Audio ramps linearly in
+                // those (e.g. in gain, not dB), so this is the value the ramp passes through at `startTime`.
                 const prevTime = tempoMap.measureToTime(prevPoint.measure)
                 const nextTime = tempoMap.measureToTime(nextPoint.measure)
                 const frac = (startTime - prevTime) / (nextTime - prevTime)
-                value = prevPoint.value + frac * (nextPoint.value - prevPoint.value)
+                lastValue += frac * (EffectType.scale(parameter, nextPoint.value) - lastValue)
             }
-            param.setValueAtTime(EffectType.scale(parameter, value), waStartTime)
+            let lastTime = waStartTime
+            param.setValueAtTime(lastValue, waStartTime)
 
-            // Schedule future points.
+            // Schedule future points, up to `endTime`.
             for (; i < envelope.length; i++) {
                 const time = waStartTime + tempoMap.measureToTime(envelope[i].measure) - startTime
-                // Scale values from the ranges the user passes into the API to the ranges our Web Audio nodes expect.
                 const value = EffectType.scale(parameter, envelope[i].value)
+                if (time > endTimeWA) {
+                    if (lastShape !== "square") {
+                        // End a ramp that crosses `endTime` at the value it reaches there.
+                        const frac = (endTimeWA - lastTime) / (time - lastTime)
+                        param.linearRampToValueAtTime(lastValue + frac * (value - lastValue), endTimeWA)
+                    }
+                    break
+                }
                 if (lastShape === "square") {
                     param.setValueAtTime(value, time)
                 } else {
                     param.linearRampToValueAtTime(value, time)
                 }
                 lastShape = envelope[i].shape
-            }
-
-            // Bypass parameter automation if requested
-            const fullName = effect + "-" + parameter
-            if (bypassedEffects.includes(fullName)) {
-                esconsole("Bypassed effect: " + fullName, "debug")
-                node.parameters[parameter].setBypass(true)
+                lastValue = value
+                lastTime = time
             }
         }
-        node.updateBypass()
-        effects[effect] = node
-        lastNode = node
     }
-
-    return { effects, input: firstNode, output: lastNode }
 }

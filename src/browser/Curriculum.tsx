@@ -196,7 +196,9 @@ const CurriculumSearchResults = () => {
         : null
 }
 
-export const TitleBar = ({ isCurriculumPane }: { isCurriculumPane: boolean }) => {
+export const TitleBar = ({ isCurriculumPane, title, closeTitle, showActions = true }: {
+    isCurriculumPane: boolean, title?: string, closeTitle?: string, showActions?: boolean
+}) => {
     const { t } = useTranslation()
     const dispatch = useDispatch()
     const language = useSelector(appState.selectScriptLanguage)
@@ -205,8 +207,8 @@ export const TitleBar = ({ isCurriculumPane }: { isCurriculumPane: boolean }) =>
     const extensionIcon32 = useSelector(selectExtensionIcon32)
     const extensionName = useSelector(selectExtensionName)
     const extensionUrl = useSelector(selectExtensionUrl)
-    const paneTitle = isCurriculumPane ? t("curriculum.title") : t("extension")
-    const closeButtonTitle = isCurriculumPane ? t("curriculum.close") : t("extension.close")
+    const paneTitle = title ?? (isCurriculumPane ? t("curriculum.title") : t("extension"))
+    const closeButtonTitle = closeTitle ?? (isCurriculumPane ? t("curriculum.close") : t("extension.close"))
 
     if (ES_WEB_SHOW_CAI || ES_WEB_SHOW_CHAT) {
         useEffect(() => {
@@ -237,7 +239,7 @@ export const TitleBar = ({ isCurriculumPane }: { isCurriculumPane: boolean }) =>
                     <div className="w-3 h-3 bg-white rounded-full">&nbsp;</div>
                 </button>
             </div>
-            <div className="flex items-center ltr:ml-auto rtl:mr-auto">
+            {showActions && <div className="flex items-center ltr:ml-auto rtl:mr-auto">
                 {isCurriculumPane && <>
                     <button className="px-2 -my-1 text-lg" onClick={() => copyURL(language, location)} title={t("curriculum.copyURL")}>
                         <i className="icon icon-link" />
@@ -271,7 +273,7 @@ export const TitleBar = ({ isCurriculumPane }: { isCurriculumPane: boolean }) =>
                         {t("curriculum.title").toLocaleUpperCase()}
                     </button>
                 )}
-            </div>
+            </div>}
         </div>
     )
 }
