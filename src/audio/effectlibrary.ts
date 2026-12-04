@@ -13,38 +13,133 @@ const linearScale = (min: number, max: number) =>
 const millisecondsToSeconds = (ms: number) => ms / 1000
 const percentToFraction = (percent: number) => percent / 100
 
-interface WrappedAudioParam {
+export interface WrappedAudioParam {
     setValueAtTime(value: number, time: number): void
     linearRampToValueAtTime(value: number, time: number): void
-    setBypass(bypass: boolean): void
+    /** DAW per-parameter bypass: fall back to the default value. `fade` (seconds) avoids a click while playing. */
+    setBypass(bypass: boolean, fade?: number): void
     getBypass(): boolean
 }
 
-function makeParam(context: BaseAudioContext, defaultValue: number, outputs: (AudioParam | AudioNode)[]) {
-    const bypass = new ConstantSourceNode(context, { offset: defaultValue })
-    const automation = new ConstantSourceNode(context, { offset: 0 })
-    const automationGate = new GainNode(context, { gain: 1 })
-    automation.connect(automationGate)
-    for (const output of outputs) {
-        if (output instanceof AudioParam) output.value = 0
-        bypass.connect(output as any)
-        automationGate.connect(output as any)
+/** Where a parameter's value is written: `param` gets `offset + scale * value`. */
+export interface ParamTarget {
+    param: AudioParam
+    scale: number
+    offset: number
+}
+
+interface ParamEvent {
+    ramp: boolean
+    value: number
+    time: number
+}
+
+const toTarget = (target: AudioParam | ParamTarget) =>
+    target instanceof AudioParam ? { param: target, scale: 1, offset: 0 } : target
+
+// An effect parameter, written straight to its target AudioParams: `.value` while unautomated, and the script's
+// automation is scheduled on them directly, so nothing runs on the audio thread except while a ramp is in progress.
+// (This replaces two always-running ConstantSourceNodes and a gate gain per parameter.)
+// The events are kept, so the DAW's per-parameter bypass can cancel them (falling back to the default) and
+// re-apply them from the current time.
+export class ScheduledParam implements WrappedAudioParam {
+    private events: ParamEvent[] = []
+    private targets: ParamTarget[] = []
+    private bypassed = false
+
+    // `beforeFirstEvent` runs when the parameter is first automated (to add targets lazily).
+    constructor(private context: BaseAudioContext, readonly defaultValue: number,
+        targets: (AudioParam | ParamTarget)[] = [], public beforeFirstEvent?: () => void) {
+        for (const target of targets) this.addTarget(target)
     }
-    bypass.start()
-    automation.start()
-    return {
-        setValueAtTime(value: number, time: number) {
-            automation.offset.setValueAtTime(value - bypass.offset.value, time)
-        },
-        linearRampToValueAtTime(value: number, time: number) {
-            automation.offset.linearRampToValueAtTime(value - bypass.offset.value, time)
-        },
-        setBypass(bypass: boolean) {
-            automationGate.gain.value = bypass ? 0 : 1
-        },
-        getBypass() {
-            return automationGate.gain.value === 0
-        },
+
+    /** Write this parameter to another AudioParam too, including any automation already scheduled. */
+    addTarget(target: AudioParam | ParamTarget) {
+        const t = toTarget(target)
+        this.targets.push(t)
+        t.param.value = t.offset + t.scale * this.defaultValue
+        if (!this.bypassed) {
+            for (const event of this.events) this.apply(t, event)
+        }
+    }
+
+    /** Stop writing to `param` (cancels the automation scheduled on it; its value is left to the caller). */
+    removeTarget(param: AudioParam) {
+        param.cancelScheduledValues(0)
+        this.targets = this.targets.filter(t => t.param !== param)
+    }
+
+    setValueAtTime(value: number, time: number) {
+        this.schedule({ ramp: false, value, time })
+    }
+
+    linearRampToValueAtTime(value: number, time: number) {
+        this.schedule({ ramp: true, value, time })
+    }
+
+    private schedule(event: ParamEvent) {
+        if (this.events.length === 0 && this.beforeFirstEvent) {
+            this.beforeFirstEvent()
+            this.beforeFirstEvent = undefined
+        }
+        this.events.push(event)
+        if (!this.bypassed) {
+            for (const t of this.targets) this.apply(t, event)
+        }
+    }
+
+    private apply(t: ParamTarget, { ramp, value, time }: ParamEvent) {
+        const v = t.offset + t.scale * value
+        if (ramp) {
+            t.param.linearRampToValueAtTime(v, time)
+        } else {
+            t.param.setValueAtTime(v, time)
+        }
+    }
+
+    /** The automation's value at `time`, following Web Audio's rules for steps and linear ramps. */
+    private valueAt(time: number) {
+        // Web Audio keeps events sorted by time (stable for equal times).
+        const events = this.events.map((e, i) => ({ ...e, i })).sort((a, b) => a.time - b.time || a.i - b.i)
+        let prev = { time: 0, value: this.defaultValue }
+        for (const event of events) {
+            if (event.time <= time) {
+                prev = event
+            } else {
+                if (event.ramp) {
+                    return prev.value + (event.value - prev.value) * (time - prev.time) / (event.time - prev.time)
+                }
+                break
+            }
+        }
+        return prev.value
+    }
+
+    setBypass(bypass: boolean, fade = 0) {
+        if (bypass === this.bypassed) return
+        this.bypassed = bypass
+        // Never automated: the value is the default either way.
+        if (this.events.length === 0) return
+        const now = this.context.currentTime
+        const from = bypass ? this.valueAt(now) : this.defaultValue
+        const end = now + fade
+        const to = bypass ? this.defaultValue : this.valueAt(end)
+        const rest = bypass ? [] : this.events.filter(e => e.time > end)
+        for (const t of this.targets) {
+            t.param.cancelScheduledValues(now)
+            if (fade > 0) {
+                t.param.setValueAtTime(t.offset + t.scale * from, now)
+                t.param.linearRampToValueAtTime(t.offset + t.scale * to, end)
+            } else {
+                t.param.setValueAtTime(t.offset + t.scale * to, now)
+            }
+            // A ramp in progress continues from here along the same line.
+            for (const event of rest) this.apply(t, event)
+        }
+    }
+
+    getBypass() {
+        return this.bypassed
     }
 }
 
@@ -53,58 +148,118 @@ export class Effect {
     static PARAMETERS: { [key: string]: ParamInfo } = { BYPASS: { default: 0.0, min: 0.0, max: 1.0 } }
     readonly parameters: { [key: string]: WrappedAudioParam } = {}
     context: BaseAudioContext
-    input: AudioNode
+    input: GainNode
+    // Subclasses connect their internal nodes to `output`.
     output: AudioNode
-    private bypass: GainNode
-    private bypassDry: GainNode
-    private out: GainNode
+    // The effect's own output: its gain is the wet side of the BYPASS parameter (1 - BYPASS).
+    protected wet: GainNode
+    // The dry side of BYPASS (input * BYPASS). Only created once BYPASS is automated; until then it would be 0.
+    private bypassDry?: GainNode
+    // Where `connect` sent the effect's output.
+    private destinations: AudioNode[] = []
+    // Whole effect bypassed in the DAW (see updateBypass).
+    private bypassed = false
+    // Crossfader for live bypass toggles; created on the first one.
+    private fader?: { wet: GainNode, dry: GainNode }
     // This information is needed to determine when all automations are bypassed (to bypass the effect itself).
     automations: Set<string> = new Set()
 
-    constructor(context: BaseAudioContext) {
+    // `inputIsOutput`: the effect is a single gain node, used as both input and output (VOLUME).
+    constructor(context: BaseAudioContext, inputIsOutput = false) {
         this.context = context
-        this.input = new GainNode(context) // Subclasses connect this to their internal nodes...
-        this.out = new GainNode(context)
-        this.bypass = new GainNode(context)
-        this.bypassDry = new GainNode(context, { gain: 1 })
-        const inverter = new GainNode(context, { gain: -1 })
-        inverter.connect(this.bypass.gain) // wetGain = 1 - dryGain
-        this.input.connect(this.bypassDry)
-        this.bypassDry.connect(this.out)
-        this.bypass.connect(this.out)
-        this.output = this.bypass // ...and they connect their internal nodes to this.
-
-        this.setupParam("BYPASS", this.bypassDry.gain, inverter)
+        this.input = new GainNode(context)
+        this.wet = inputIsOutput ? this.input : new GainNode(context)
+        this.output = this.wet
+        const bypass = this.setupParam("BYPASS")
+        bypass.beforeFirstEvent = () => this.automateBypass(bypass)
     }
 
-    connect(target: AudioNode) { this.out.connect(target) }
+    // BYPASS is automated: crossfade the effect (wet = 1 - BYPASS) with its input (dry = BYPASS).
+    protected automateBypass(bypass: ScheduledParam) {
+        bypass.addTarget({ param: this.wet.gain, scale: -1, offset: 1 })
+        this.bypassDry = new GainNode(this.context)
+        bypass.addTarget(this.bypassDry.gain)
+        this.input.connect(this.bypassDry)
+        // Send it wherever the effect's output goes.
+        if (this.fader) {
+            this.bypassDry.connect(this.fader.wet)
+        } else if (!this.bypassed) {
+            for (const destination of this.destinations) this.bypassDry.connect(destination)
+        }
+    }
+
+    connect(target: AudioNode) {
+        this.destinations.push(target)
+        for (const node of this.outputNodes()) node.connect(target)
+    }
 
     destroy() {}
+
+    /** A parameter's default value, scaled to the range its Web Audio nodes expect. */
+    defaultValue(name: string) {
+        const effectType = this.constructor as typeof Effect
+        return effectType.scale(name, effectType.PARAMETERS[name].default)
+    }
 
     static scale(parameter: string, value: number) {
         return (this.PARAMETERS[parameter].scale ?? (x => x))(value, this.PARAMETERS[parameter])
     }
 
-    setupParam(name: string, ...controls: (AudioParam | AudioNode)[]) {
-        const effectType = this.constructor as typeof Effect
-        const defaultValue = effectType.scale(name, effectType.PARAMETERS[name].default)
-        this.parameters[name] = makeParam(this.context, defaultValue, controls)
+    /** Set up a parameter that writes its value straight to `targets` (see ScheduledParam). */
+    setupParam(name: string, ...targets: (AudioParam | ParamTarget)[]) {
+        const param = new ScheduledParam(this.context, this.defaultValue(name), targets)
+        this.parameters[name] = param
+        return param
     }
 
-    updateBypass() {
-        // Bypass effect if all automations are bypassed.
-        const allBypassed = [...this.automations].every(p => this.parameters[p].getBypass())
-        try {
-            if (allBypassed) {
-                this.bypass.disconnect(this.out)
-                this.bypassDry.disconnect(this.out)
-                this.input.connect(this.out)
-            } else {
-                this.input.disconnect(this.out)
-                this.bypassDry.connect(this.out)
-                this.bypass.connect(this.out)
+    // The nodes carrying the effect's output.
+    private tails() { return this.bypassDry ? [this.wet, this.bypassDry] : [this.wet] }
+
+    // Nodes connected to the destinations in the current state.
+    private outputNodes(): AudioNode[] {
+        if (this.fader) return [this.fader.wet, this.fader.dry]
+        return this.bypassed ? [this.input] : this.tails()
+    }
+
+    /**
+     * Bypass the whole effect if all its automations are bypassed (the DAW's bypass buttons).
+     * With `fade` (seconds, while playing) it crossfades between the effect and its input instead of switching,
+     * so the toggle doesn't click. Otherwise (building the graph before it plays) it reconnects the input around
+     * the effect.
+     */
+    updateBypass(fade = 0) {
+        const bypass = [...this.automations].every(p => this.parameters[p].getBypass())
+        if (bypass === this.bypassed) return
+        const before = this.outputNodes()
+        this.bypassed = bypass
+        if (fade > 0 && !this.fader) {
+            // From now on, route through a crossfader, starting from the state before this toggle.
+            const wet = new GainNode(this.context, { gain: bypass ? 1 : 0 })
+            const dry = new GainNode(this.context, { gain: bypass ? 0 : 1 })
+            for (const node of this.tails()) node.connect(wet)
+            this.input.connect(dry)
+            this.fader = { wet, dry }
+            this.reconnect(before)
+        }
+        if (this.fader) {
+            const now = this.context.currentTime
+            for (const [gain, to] of [[this.fader.wet.gain, bypass ? 0 : 1], [this.fader.dry.gain, bypass ? 1 : 0]] as const) {
+                const from = gain.value
+                gain.cancelScheduledValues(now)
+                gain.setValueAtTime(from, now)
+                gain.linearRampToValueAtTime(to, now + fade)
             }
-        } catch {}
+        } else {
+            this.reconnect(before)
+        }
+    }
+
+    // Replace the connections from `before` to the destinations with the current state's output nodes.
+    private reconnect(before: AudioNode[]) {
+        for (const destination of this.destinations) {
+            for (const node of before) node.disconnect(destination)
+            for (const node of this.outputNodes()) node.connect(destination)
+        }
     }
 }
 
@@ -114,29 +269,48 @@ class MixableEffect extends Effect {
     constructor(context: BaseAudioContext) {
         super(context)
         const wetLevel = new GainNode(context)
-        const dryLevel = new GainNode(context, { gain: 1 })
-        const inverter = new GainNode(context, { gain: -1 })
-        inverter.connect(dryLevel.gain) // dryGain = 1 - wetGain
-        this.input.connect(dryLevel)
-        dryLevel.connect(this.output)
         wetLevel.connect(this.output)
         this.output = wetLevel // for subclasses
 
-        this.setupParam("MIX", wetLevel.gain, inverter)
+        // wet = MIX, dry = 1 - MIX. At MIX = 1 (most effects' default) there is no dry signal, so the dry gain is
+        // only created if MIX is automated or defaults to something else.
+        const mix = this.setupParam("MIX", wetLevel.gain)
+        const addDry = () => {
+            const dryLevel = new GainNode(context)
+            this.input.connect(dryLevel)
+            dryLevel.connect(this.wet)
+            mix.addTarget({ param: dryLevel.gain, scale: -1, offset: 1 })
+        }
+        if (mix.defaultValue === 1) {
+            mix.beforeFirstEvent = addDry
+        } else {
+            addDry()
+        }
     }
 }
 
 export class VolumeEffect extends Effect {
     static override DEFAULT_PARAM = "GAIN"
     static override PARAMETERS = { GAIN: { default: 0.0, min: -60, max: 12, scale: dbToFloat }, ...super.PARAMETERS }
+    private gain: ScheduledParam
 
+    // A single gain node, unless BYPASS is automated.
     constructor(context: BaseAudioContext) {
-        super(context)
-        const volume = context.createGain()
-        this.input.connect(volume)
-        volume.connect(this.output)
+        super(context, true)
+        this.gain = this.setupParam("GAIN", this.input.gain)
+    }
 
-        this.setupParam("GAIN", volume.gain)
+    protected override automateBypass(bypass: ScheduledParam) {
+        // BYPASS needs the signal before the volume: split into input -> volume -> wet.
+        const volume = new GainNode(this.context)
+        this.gain.removeTarget(this.input.gain)
+        this.input.gain.value = 1
+        this.gain.addTarget(volume.gain)
+        this.wet = new GainNode(this.context)
+        this.input.connect(volume).connect(this.wet)
+        this.output = this.wet
+        // Called while the graph is built, before anything is connected to the effect's output.
+        super.automateBypass(bypass)
     }
 }
 
@@ -215,10 +389,6 @@ export class PanEffect extends Effect {
         super(context)
         const panLeft = new GainNode(context, { gain: 0.5 })
         const panRight = new GainNode(context, { gain: 0.5 })
-        const prePanLeft = new GainNode(context, { gain: -0.5 })
-        const prePanRight = new GainNode(context, { gain: 0.5 })
-        prePanLeft.connect(panLeft.gain)
-        prePanRight.connect(panRight.gain)
         // const splitter = context.createChannelSplitter(2)
         const merger = new ChannelMergerNode(context, { numberOfInputs: 2 })
         // this.input.connect(node.splitter)
@@ -230,7 +400,8 @@ export class PanEffect extends Effect {
         panRight.connect(merger, 0, 1)
         merger.connect(this.output)
 
-        this.setupParam("LEFT_RIGHT", prePanLeft, prePanRight)
+        // left = 0.5 - 0.5 * LEFT_RIGHT, right = 0.5 + 0.5 * LEFT_RIGHT
+        this.setupParam("LEFT_RIGHT", { param: panLeft.gain, scale: -0.5, offset: 0.5 }, { param: panRight.gain, scale: 0.5, offset: 0.5 })
     }
 }
 
@@ -250,8 +421,37 @@ export class BandpassEffect extends MixableEffect {
         bandpass.connect(this.output)
 
         this.setupParam("BANDPASS_FREQ", bandpass.frequency)
-        this.setupParam("BANDPASS_WIDTH", bandpass.Q)
-        this.setupParam("BANDPASS_RESONANCE", bandpass.Q)
+
+        // BANDPASS_WIDTH and BANDPASS_RESONANCE both set the filter's Q: their values add up. The first of the two to
+        // be automated is scheduled on Q itself (offset by the other's default). If the other is automated too, it
+        // goes through a ConstantSourceNode added to Q, carrying the difference from its default.
+        const [width, resonance] = ["BANDPASS_WIDTH", "BANDPASS_RESONANCE"].map(name => {
+            const param = new ScheduledParam(context, this.defaultValue(name), [], () => automate(param))
+            this.parameters[name] = param
+            return param
+        })
+        bandpass.Q.value = width.defaultValue + resonance.defaultValue
+        let qTaken = false
+        const automate = (param: ScheduledParam) => {
+            if (!qTaken) {
+                qTaken = true
+                const other = param === width ? resonance : width
+                param.addTarget({ param: bandpass.Q, scale: 1, offset: other.defaultValue })
+            } else {
+                const delta = new ConstantSourceNode(context, { offset: 0 })
+                delta.connect(bandpass.Q)
+                delta.start()
+                this.sources.push(delta)
+                param.addTarget({ param: delta.offset, scale: 1, offset: -param.defaultValue })
+            }
+        }
+    }
+
+    sources: ConstantSourceNode[] = []
+
+    override destroy() {
+        super.destroy()
+        for (const source of this.sources) source.stop()
     }
 }
 
@@ -307,7 +507,7 @@ export class ChorusEffect extends MixableEffect {
         const lfo = new OscillatorNode(context)
         const lfoGain = new GainNode(context)
         // Only the first delay node (voice) is active initially.
-        const voiceGains = inputDelayGain.map((g, i) => makeParam(context, i === 0 ? 1 : 0, [g.gain]))
+        const voiceGains = inputDelayGain.map((g, i) => new ScheduledParam(context, i === 0 ? 1 : 0, [g.gain]))
         lfo.start()
         lfo.connect(lfoGain)
         for (let i = 0; i < ChorusEffect.MAX_VOICES; i++) {
@@ -332,8 +532,8 @@ export class ChorusEffect extends MixableEffect {
                     voiceGains[i].linearRampToValueAtTime(1, time)
                 }
             },
-            setBypass(bypass: boolean) {
-                voiceGains.map((g: WrappedAudioParam) => g.setBypass(bypass))
+            setBypass(bypass: boolean, fade?: number) {
+                voiceGains.map((g: WrappedAudioParam) => g.setBypass(bypass, fade))
             },
             getBypass() {
                 return voiceGains[0].getBypass()

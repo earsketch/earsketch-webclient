@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stage 4 candidates</title>
+<style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #fff; color: #111; max-width: 1100px; }
+    table { border-collapse: collapse; margin: 8px 0 24px; }
+    th, td { padding: 3px 10px; border-bottom: 1px solid #ddd; text-align: right; font-variant-numeric: tabular-nums; }
+    th:first-child, td:first-child { text-align: left; }
+    button { margin: 2px; }
+</style>
+</head>
+<body>
+<h1>Stage 4 candidates (cheaper DSP that changes the sound)</h1>
+<p>
+    Prototypes only: nothing here changes the app. Each candidate is timed the way <code>effect-bench.html</code> times
+    effects (N copies in parallel behind one stereo noise source in an OfflineAudioContext, minus a source-only baseline,
+    per copy per second of audio) and compared with today's effect on a test signal (error = RMS of the difference
+    relative to today's output, in dB). The listen buttons render a few seconds of a plucked-chord test signal through
+    each version so you can A/B them.
+    Query options: <code>?n=20&amp;seconds=20&amp;reps=5&amp;only=krate,convolver,pitchshift</code>.
+</p>
+<button id="run">Run</button>
+<pre id="status"></pre>
+<div id="out"></div>
+<div id="listen"></div>
+<script type="module">
+import {
+    ChorusEffect, FlangerEffect, PhaserEffect, PitchshiftEffect, ReverbEffect,
+} from "/src/audio/effectlibrary.ts"
+import pitchshiftWorkletURL from "/lib/pitchshift/worklet.js?url"
+
+const q = new URLSearchParams(location.search)
+const N = +(q.get("n") ?? 20)
+const SECONDS = +(q.get("seconds") ?? 20)
+const REPS = +(q.get("reps") ?? 5)
+const ONLY = q.get("only")?.split(",")
+const RATE = 44100
+const status = document.getElementById("status")
+const log = msg => { status.textContent += msg + "\n" }
+
+// ---------------------------------------------------------------- test signals
+let noise
+function noiseSource(ctx) {
+    if (!noise) {
+        noise = new AudioBuffer({ numberOfChannels: 2, length: RATE * 2, sampleRate: RATE })
+        for (let c = 0; c < 2; c++) {
+            const d = noise.getChannelData(c)
+            for (let i = 0; i < d.length; i++) d[i] = Math.random() * 0.2 - 0.1
+        }
+    }
+    const src = new AudioBufferSourceNode(ctx, { buffer: noise, loop: true })
+    src.start()
+    return src
+}
+
+// Plucked sawtooth chords (and a hi-hat-like noise tick) for listening and for the error measurement.
+let music
+function musicBuffer() {
+    if (!music) {
+        const len = RATE * 6
+        music = new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: RATE })
+        const L = music.getChannelData(0); const R = music.getChannelData(1)
+        const chords = [[220, 277.2, 329.6], [196, 246.9, 293.7], [174.6, 220, 261.6], [196, 246.9, 311.1]]
+        let seed = 1
+        const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+        for (let n = 0; n < 12; n++) {
+            const start = Math.round(n * 0.5 * RATE)
+            const chord = chords[Math.floor(n / 3) % chords.length]
+            for (let i = 0; i < RATE * 0.5 && start + i < len; i++) {
+                const t = i / RATE; const env = Math.exp(-t * 6)
+                let s = 0
+                for (const f of chord) s += ((t * f) % 1) * 2 - 1
+                const tick = i < 2000 ? (rand() * 2 - 1) * Math.exp(-i / 300) * 0.3 : 0
+                L[start + i] += 0.12 * env * s + tick
+                R[start + i] += 0.12 * env * s * 0.8 + tick * 0.6
+            }
+        }
+    }
+    return music
+}
+
+// ---------------------------------------------------------------- helpers
+async function newContext(worklet, length = RATE * SECONDS) {
+    const ctx = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate: RATE })
+    if (worklet) await ctx.audioWorklet.addModule(pitchshiftWorkletURL)
+    return ctx
+}
+
+function buildEffect(ctx, Type, values = {}) {
+    const fx = new Type(ctx)
+    const p = Type.DEFAULT_PARAM
+    fx.automations.add(p)
+    fx.parameters[p].setValueAtTime(Type.scale(p, Type.PARAMETERS[p].default), 0)
+    for (const [name, value] of Object.entries(values)) {
+        fx.automations.add(name)
+        fx.parameters[name].setValueAtTime(Type.scale(name, value), 0)
+    }
+    fx.updateBypass()
+    return fx
+}
+
+// Build with every node constructed recorded, so a candidate can modify the effect's internals.
+function buildRecorded(ctx, Type, values) {
+    const nodes = []
+    const names = ["GainNode", "DelayNode", "BiquadFilterNode", "OscillatorNode"]
+    const saved = {}
+    for (const n of names) {
+        saved[n] = window[n]
+        window[n] = class extends saved[n] { constructor(...a) { super(...a); nodes.push(this) } }
+    }
+    const savedCreate = BaseAudioContext.prototype.createDelay
+    BaseAudioContext.prototype.createDelay = function (...a) { const d = savedCreate.apply(this, a); nodes.push(d); return d }
+    try { return { fx: buildEffect(ctx, Type, values), nodes } } finally {
+        Object.assign(window, saved)
+        BaseAudioContext.prototype.createDelay = savedCreate
+    }
+}
+
+async function timeRender(build, worklet) {
+    for (let attempt = 0; ; attempt++) {
+        const ctx = await newContext(worklet)
+        const sum = new GainNode(ctx, { gain: 1 / Math.max(N, 1) })
+        sum.connect(ctx.destination)
+        try {
+            await build(ctx, sum)
+        } catch (e) {
+            if (!worklet || attempt >= 4) throw e
+            await new Promise(resolve => setTimeout(resolve, 2000))
+            continue
+        }
+        const t0 = performance.now()
+        await ctx.startRendering()
+        return performance.now() - t0
+    }
+}
+const median = xs => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] }
+async function measure(build, worklet) {
+    await timeRender(build, worklet)
+    const times = []
+    for (let i = 0; i < REPS; i++) times.push(await timeRender(build, worklet))
+    return median(times)
+}
+let baseline
+async function perCopy(build, worklet) {
+    baseline ??= await measure((ctx, sum) => { noiseSource(ctx).connect(sum) })
+    return +((await measure(build, worklet) - baseline) / N / SECONDS).toFixed(3)
+}
+
+// Render the music signal through one chain (for listening and the error measurement).
+async function renderMusic(makeChain, worklet) {
+    const len = RATE * 7
+    for (let attempt = 0; ; attempt++) {
+        const ctx = await newContext(worklet, len)
+        try {
+            const src = new AudioBufferSourceNode(ctx, { buffer: musicBuffer() })
+            const { input, output } = await makeChain(ctx)
+            src.connect(input); output.connect(ctx.destination); src.start()
+        } catch (e) {
+            if (!worklet || attempt >= 4) throw e
+            await new Promise(resolve => setTimeout(resolve, 2000))
+            continue
+        }
+        return await ctx.startRendering()
+    }
+}
+function errorDb(a, b) {
+    let e = 0; let s = 0
+    for (let c = 0; c < a.numberOfChannels; c++) {
+        const x = a.getChannelData(c); const y = b.getChannelData(c)
+        for (let i = 0; i < x.length; i++) { e += (x[i] - y[i]) ** 2; s += x[i] ** 2 }
+    }
+    return e === 0 ? -Infinity : +(10 * Math.log10(e / s)).toFixed(1)
+}
+
+let listenCtx
+function addListen(title, buffers) {
+    const div = document.createElement("div")
+    div.innerHTML = `<b>${title}</b> `
+    for (const [label, buf] of Object.entries(buffers)) {
+        const b = document.createElement("button")
+        b.textContent = label
+        b.onclick = () => {
+            listenCtx ??= new AudioContext()
+            const s = new AudioBufferSourceNode(listenCtx, { buffer: buf }); s.connect(listenCtx.destination); s.start()
+        }
+        div.appendChild(b)
+    }
+    document.getElementById("listen").appendChild(div)
+}
+
+function table(title, cols, rows) {
+    document.getElementById("out").insertAdjacentHTML("beforeend", `<h2>${title}</h2><table>
+        <tr>${cols.map(c => `<th>${c}</th>`).join("")}</tr>
+        ${rows.map(r => `<tr>${r.map(x => `<td>${x}</td>`).join("")}</tr>`).join("")}</table>`)
+}
+
+// ---------------------------------------------------------------- A. k-rate LFO-modulated params
+// Which recorded nodes carry the LFO-modulated parameter in each effect.
+const KRATE = {
+    PHASER: { Type: PhaserEffect, params: nodes => nodes.filter(n => n instanceof BiquadFilterNode).map(n => n.frequency) },
+    CHORUS: { Type: ChorusEffect, values: { CHORUS_NUMVOICES: 4 }, params: nodes => nodes.filter(n => n instanceof DelayNode).map(n => n.delayTime) },
+    FLANGER: { Type: FlangerEffect, params: nodes => nodes.filter(n => n instanceof DelayNode).map(n => n.delayTime) },
+}
+
+async function runKrate() {
+    const rows = []
+    const results = {}
+    for (const [name, { Type, values, params }] of Object.entries(KRATE)) {
+        const chain = krate => ctx => {
+            const { fx, nodes } = buildRecorded(ctx, Type, values)
+            if (krate) for (const p of params(nodes)) p.automationRate = "k-rate"
+            return { input: fx.input, output: fx, fx }
+        }
+        const build = krate => (ctx, sum) => {
+            const src = noiseSource(ctx)
+            for (let i = 0; i < N; i++) { const { fx } = chain(krate)(ctx); src.connect(fx.input); fx.connect(sum) }
+        }
+        const a = await perCopy(build(false))
+        const k = await perCopy(build(true))
+        const ma = await renderMusic(chain(false)); const mk = await renderMusic(chain(true))
+        const err = errorDb(ma, mk)
+        results[name] = { aRate: a, kRate: k, errorDb: err }
+        rows.push([name, a, k, `${Math.round((1 - k / a) * 100)}%`, err])
+        log(`k-rate ${name}: ${a} -> ${k} ms/s, error ${err} dB`)
+        addListen(`${name}`, { "a-rate (today)": ma, "k-rate": mk })
+    }
+    table("A. k-rate automation for LFO-modulated parameters", ["Effect", "a-rate ms/s", "k-rate ms/s", "saved", "error vs a-rate (dB)"], rows)
+    return results
+}
+
+// ---------------------------------------------------------------- B. ConvolverNode reverb
+// Impulse response of today's REVERB at its default settings, wet only (MIX = 1). Freeverb is linear and
+// time-invariant while its parameters are constant, so convolving with its impulse response reproduces it up to the
+// truncation of the response. Freeverb processes the left and right channels separately, so a 2-channel response
+// (left -> left, right -> right) is enough.
+async function reverbIR(seconds) {
+    const len = Math.round(RATE * seconds)
+    const out = new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: RATE })
+    for (let c = 0; c < 2; c++) {
+        const ctx = await newContext(false, len)
+        const imp = new AudioBuffer({ numberOfChannels: 2, length: 1, sampleRate: RATE })
+        imp.getChannelData(c)[0] = 1
+        const src = new AudioBufferSourceNode(ctx, { buffer: imp })
+        const fx = buildEffect(ctx, ReverbEffect, { MIX: 1 })
+        src.connect(fx.input); fx.connect(ctx.destination); src.start()
+        const r = await ctx.startRendering()
+        out.getChannelData(c).set(r.getChannelData(c))
+    }
+    return out
+}
+
+async function runConvolver() {
+    const full = await reverbIR(4)
+    // Tail level: where the response falls below -60 / -90 dB of its peak (envelope over 10 ms windows).
+    const x = full.getChannelData(0)
+    let peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v))
+    const below = db => {
+        const thr = peak * 10 ** (db / 20); const w = 441
+        for (let i = x.length - w; i > 0; i -= w) {
+            let m = 0; for (let j = i; j < i + w; j++) m = Math.max(m, Math.abs(x[j]))
+            if (m > thr) return +((i + w) / RATE).toFixed(2)
+        }
+        return 0
+    }
+    const tail = { minus60dB: below(-60), minus90dB: below(-90) }
+    log(`reverb impulse response: falls below -60 dB at ${tail.minus60dB} s, -90 dB at ${tail.minus90dB} s`)
+
+    const today = ctx => {
+        const fx = buildEffect(ctx, ReverbEffect, { MIX: 0.5 })
+        return { input: fx.input, output: fx, fx }
+    }
+    const conv = seconds => {
+        const ir = new AudioBuffer({ numberOfChannels: 2, length: Math.round(RATE * seconds), sampleRate: RATE })
+        for (let c = 0; c < 2; c++) ir.getChannelData(c).set(full.getChannelData(c).subarray(0, ir.length))
+        return ctx => {
+            // Same wet/dry mix as today's MixableEffect at MIX = 0.5; Freeverb's input is 2 channels (explicit).
+            const input = new GainNode(ctx, { channelCount: 2, channelCountMode: "explicit" })
+            const convolver = new ConvolverNode(ctx, { disableNormalization: true, buffer: ir })
+            const wet = new GainNode(ctx, { gain: 0.5 }); const dry = new GainNode(ctx, { gain: 0.5 })
+            const output = new GainNode(ctx)
+            input.connect(convolver).connect(wet).connect(output)
+            input.connect(dry).connect(output)
+            return { input, output }
+        }
+    }
+    const rows = []
+    const results = { impulseResponse: tail, variants: {} }
+    const ref = await renderMusic(today)
+    const variants = { "today (Freeverb, 40 nodes after stage 3)": today, "ConvolverNode, 1 s IR": conv(1), "ConvolverNode, 2 s IR": conv(2), "ConvolverNode, 3 s IR": conv(3) }
+    const listen = {}
+    for (const [name, chain] of Object.entries(variants)) {
+        const ms = await perCopy((ctx, sum) => {
+            const src = noiseSource(ctx)
+            for (let i = 0; i < N; i++) { const { input, output } = chain(ctx); src.connect(input); output.connect(sum) }
+        })
+        const m = chain === today ? ref : await renderMusic(chain)
+        const err = chain === today ? "-" : errorDb(ref, m)
+        rows.push([name, ms, err])
+        results.variants[name] = { msPerAudioSecond: ms, errorDb: err }
+        listen[name.replace(/ \(.*\)/, "")] = m
+        log(`reverb ${name}: ${ms} ms/s, error ${err} dB`)
+    }
+    addListen("REVERB", listen)
+    table(`B. REVERB as a ConvolverNode (impulse response < -60 dB after ${tail.minus60dB} s, < -90 dB after ${tail.minus90dB} s)`,
+        ["Variant", "ms/s per copy", "error vs today (dB)"], rows)
+    return results
+}
+
+// ---------------------------------------------------------------- C. PITCHSHIFT worklet
+async function runPitchshift() {
+    const cases = {
+        "noise in, shift 0": { shift: 0, input: "noise" },
+        "noise in, shift +7": { shift: 7, input: "noise" },
+        "silent (connected) input, shift 0": { shift: 0, input: "silent" },
+        "no input connected": { shift: 0, input: "none" },
+    }
+    const rows = []
+    const results = {}
+    for (const [name, c] of Object.entries(cases)) {
+        const ms = await perCopy((ctx, sum) => {
+            const src = c.input === "noise" ? noiseSource(ctx) : new ConstantSourceNode(ctx, { offset: 0 })
+            if (c.input !== "noise") { src.start(); src.connect(sum) }
+            for (let i = 0; i < N; i++) {
+                const fx = buildEffect(ctx, PitchshiftEffect, { PITCHSHIFT_SHIFT: c.shift, MIX: 1 })
+                if (c.input !== "none") src.connect(fx.input)
+                fx.connect(sum)
+            }
+        }, true)
+        rows.push([name, ms])
+        results[name] = ms
+        log(`pitchshift ${name}: ${ms} ms/s`)
+    }
+    table("C. PITCHSHIFT worklet cost by input", ["Case", "ms/s per copy"], rows)
+    return results
+}
+
+async function run() {
+    document.getElementById("run").disabled = true
+    status.textContent = ""
+    log(`N=${N}, ${SECONDS} s, ${REPS} reps, ${navigator.userAgent}`)
+    const results = { n: N, seconds: SECONDS, reps: REPS, userAgent: navigator.userAgent }
+    if (!ONLY || ONLY.includes("krate")) results.krate = await runKrate()
+    if (!ONLY || ONLY.includes("convolver")) results.convolver = await runConvolver()
+    if (!ONLY || ONLY.includes("pitchshift")) results.pitchshift = await runPitchshift()
+    results.baseline_ms = baseline
+    log("done")
+    window.stage4Results = results
+    document.getElementById("run").disabled = false
+    return results
+}
+document.getElementById("run").onclick = run
+window.runStage4 = run
+</script>
+</body>
+</html>

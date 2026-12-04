@@ -5,7 +5,7 @@ import esconsole from "../esconsole"
 import {
     Effect, BandpassEffect, ChorusEffect, CompressorEffect, DelayEffect, DistortionEffect,
     Eq3BandEffect, FilterEffect, FlangerEffect, PanEffect, PhaserEffect, PitchshiftEffect,
-    ReverbEffect, RingmodEffect, TempoEffect, TremoloEffect, VolumeEffect, WahEffect,
+    ReverbEffect, RingmodEffect, TempoEffect, TremoloEffect, VolumeEffect, WahEffect, WrappedAudioParam,
 } from "./effectlibrary"
 
 export const EFFECT_MAP: { [key: string]: typeof Effect } = {
@@ -26,6 +26,26 @@ export const EFFECT_MAP: { [key: string]: typeof Effect } = {
     RINGMOD: RingmodEffect,
     WAH: WahEffect,
     REVERB: ReverbEffect,
+}
+
+/** Crossfade time for the DAW's bypass and mute toggles while playing, in seconds. */
+export const LIVE_FADE = 0.01
+
+/**
+ * Apply the DAW's bypass list (`EFFECT-PARAMETER` names) to one track's effects: bypassed parameters fall back to
+ * their defaults, and an effect whose automated parameters are all bypassed is bypassed itself.
+ * `fade` (seconds) crossfades each change, for toggles while playing.
+ */
+export function setEffectBypass(effects: { [key: string]: Effect }, bypassed: string[], fade = 0) {
+    for (const [name, effect] of Object.entries(effects)) {
+        // One parameter can have two names (DISTORTION's DISTO_GAIN is MIX). As before, the last name wins.
+        const states = new Map<WrappedAudioParam, boolean>()
+        for (const param of effect.automations) {
+            states.set(effect.parameters[param], bypassed.includes(`${name}-${param}`))
+        }
+        for (const [param, bypass] of states) param.setBypass(bypass, fade)
+        effect.updateBypass(fade)
+    }
 }
 
 // Build audio node graph and schedule automation.
