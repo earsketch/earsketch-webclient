@@ -125,6 +125,7 @@
     "daw.tooltip.toggleVolume": "Toggle Volume",
     "daw.tooltip.solo": "Solo",
     "daw.tooltip.mute": "Mute",
+    "daw.tooltip.unmute": "Unmute",
     "daw.tooltip.muteTrack": "Mute track {{name}}",
     "daw.tooltip.unmuteTrack": "Unmute track {{name}}",
     "daw.tooltip.soloTrack": "Solo track {{name}}",
