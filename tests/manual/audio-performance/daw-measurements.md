@@ -56,8 +56,8 @@ of DAW components and known hot spots (`fixedT` is i18next's `t()`; the DAW's `C
 reported as `DAWClip`).
 
 **Caveats.** Apple Silicon Mac, Playwright's Chromium 147, one run per cell. Three runs of the typical song
-(two baseline, one prototype, which doesn't change it) differed by up to ~3 percentage points of busy % per cell,
-and `postRun` varied 604-925 ms between runs. Busy % is capped at 100;
+(two baseline, one prototype, which doesn't change it) differed by up to 5 percentage points of busy % per cell
+(the run itself varied more: 32-68% busy, with `postRun` at 604-925 ms). Busy % is capped at 100;
 "100%" means saturated. A Chromebook is slower; the ranking should hold, the absolute numbers won't.
 
 Raw results: `bench/daw-results-2026-12-05/{baseline,canvas8}-{song}.json`.

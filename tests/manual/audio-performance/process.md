@@ -712,3 +712,20 @@ the local API (Apple Silicon Mac, Chromium 147), with `scripts/measure-daw-load.
   (O(n²)). Node: 738 ms today, 0.5 ms with the early exit.
 
 Write-up and proposed changes: `clip-playback.md`, "A pathological script".
+
+## 2026-12-05: Experiment 14, every DAW interaction measured; canvas threshold prototype
+
+Branch `audio-perf-daw-measure`. Production build, not minified, Debug panel stubbed (`bench/vite.measure.config.ts`),
+local API, headed playwright-cli session. `scripts/daw-scenarios.js` runs a song and measures 10 interactions with a
+Chrome trace and a CPU profile each. Songs: `typical_song.py` (237 clips), `heavy_song.py` (1,028),
+`visual_load.py` (25,600). Full write-up: `daw-measurements.md`; raw: `bench/daw-results-2026-12-05/`.
+
+- Typical song: nothing above 26% busy. Heavy song: playing 66%, loop drag 50%, hover 46%, scroll 45%; toggles
+  freeze 0.4 s. visual_load: saturated everywhere, including idle.
+- `Clip` re-rendering is the largest JS cost in every interaction (60-87% for continuous ones); five `t()` calls
+  are ~70% of each render; ~24 µs per clip per render.
+- `Measureline` (1 ms / 5 s of playback), `Timeline` (6), `Automation` (11-20), play arrows (15) are negligible.
+- Idle saturation at 25,600 clips is canvas context eviction: 25,600 `contextlost` + 32,069 `contextrestored`
+  events in 3 s.
+- Prototype `7935f0cc` (no canvas under 8 px): visual_load idle 100% → 22% busy, run 10.8 → 6.9 s, toggles
+  27-37% faster; typical and heavy unchanged.

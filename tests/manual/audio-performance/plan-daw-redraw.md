@@ -166,6 +166,13 @@ leaves `Clip` with only `xScale` and `trackHeight`, which change only on zoom.
 
 ### Suggested order
 
+**Superseded by measurements:** `daw-measurements.md` (experiment 14) measured every interaction on three songs.
+Re-rendering `Clip` is the largest JavaScript cost everywhere, and five `t()` calls are ~70% of each render;
+`Measureline`, `Timeline`, `Automation`, play arrows and the scroll-sync effect together are ~1-3% of playback
+cost. Its ranking: aria strings built once, then root state out of `DAW` plus memo, then narrower `Clip`
+subscriptions; the canvas threshold is prototyped (`7935f0cc`) and only matters at tens of thousands of clips.
+The original order follows.
+
 1. Canvas threshold (1.1) and no label on narrow clips: a few lines, helps every song with `makeBeat`.
 2. Steps 1 and 2 of this plan, extended to `cursorPosition`, `xScroll` and loop dragging (2), and the selector
    cleanup (4).
