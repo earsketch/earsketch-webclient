@@ -1,0 +1,45 @@
+{
+  "n": 2000,
+  "seconds": 30,
+  "reps": 5,
+  "tracks": 40,
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+  "render": {
+    "baseline: 1 looping source": 7.600000381469727,
+    "2000 sources waiting (start after the render ends)": 4139.89999961853,
+    "2000 sources finished in the first 0.5 s (20 ms each)": 79.90000057220459,
+    "2000 sources back to back across the render": 2129.9000005722046,
+    "30 sources back to back, 1 s each (a looped clip)": 36.59999942779541,
+    "1 source, loop = true (the same looped clip)": 7.300000190734863,
+    "40 tracks × 8 biquads (param-driven), playing": 8020.200000762939,
+    "40 tracks × 8 biquads, muted (gain 0 before the chain)": 1948.1999998092651,
+    "40 tracks × 8 biquads, muted and chain disconnected": 42.60000038146973
+  },
+  "main": {
+    "create + connect + start 2000 sources": 14.699999809265137,
+    "stop + setTimeout(disconnect) per source, 2000 sources (scheduling only)": 1.1000003814697266,
+    "stop per source + 1 setTimeout for all, 2000 sources (scheduling only)": 0.19999980926513672,
+    "ended listener + indexOf/splice, 2000 sources (all removals)": 0.19999980926513672,
+    "same with a Set, 2000 sources": 0.10000038146972656
+  },
+  "overlap": {
+    "500": {
+      "full": 0.20000076293945312,
+      "early": 0.09999942779541016,
+      "kept": 207,
+      "kept2": 207
+    },
+    "2000": {
+      "full": 1.1999998092651367,
+      "early": 0.5,
+      "kept": 297,
+      "kept2": 297
+    },
+    "10000": {
+      "full": 9.899999618530273,
+      "early": 5.199999809265137,
+      "kept": 329,
+      "kept2": 329
+    }
+  }
+}
