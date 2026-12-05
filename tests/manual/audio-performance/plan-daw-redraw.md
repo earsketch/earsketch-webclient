@@ -91,7 +91,8 @@ its length. Zooming clamps `trackWidth` to 650-50,000 (`zoomX`), 10.8-833 px per
 
 | Song (default zoom) | px per measure | 1-measure clip | 16th-note hit (`makeBeat`) |
 |---|---|---|---|
-| 8 measures or fewer | 133 | 133 px | 8 px |
+| 7 measures or fewer | 133 | 133 px | 8 px |
+| 16 measures | 63 | 63 px | 4 px |
 | 32 measures | 32 | 32 px | 2 px |
 | 100 measures | 10.6 | 11 px | 2 px (0.7 px) |
 | 1,600 measures (`visual_load.py`) | 0.67 | 2 px (0.67 px) | 2 px (0.04 px) |
