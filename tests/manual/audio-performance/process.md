@@ -657,3 +657,19 @@ in `bench/loop-results-2026-12-04-mac.json` (Apple Silicon Mac, Chromium 147).
   must cover it, or the player tops up before the run.
 
 Write-up: `clip-playback.md`, "Looping".
+
+### 12b. Typical script size (2026-12-05)
+
+Typical EarSketch script per the team: ~10 tracks, 2-20 clips each, mostly VOLUME, sometimes REVERB or DELAY.
+`loop-bench.html` with `loop=64&passes=2` (32 measures at 120 BPM, whole song looped); raw numbers in
+`bench/loop-results-typical-2026-12-05-mac.json`.
+
+| Clip sources | Today | Lookahead 3 s |
+|---|---|---|
+| 10 × 2 clips | 3.1 ms/s | 1.8 |
+| 10 × 20 clips | 15.3 | 2.6 |
+| Metronome off, 128 muted clicks | 8.7 | 0.7 |
+
+Typical effects (experiment 9a): 8-22 ms/s. So in loop mode clip sources cost about as much as the effects, and
+the muted metronome alone is about one REVERB. Total ~20-45 ms/s (2-4.5% of a core on the Mac): typical scripts
+shouldn't drop out on their own; the metronome skip is the cheapest broad win.

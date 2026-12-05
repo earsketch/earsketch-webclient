@@ -16,6 +16,7 @@ Contents:
 - [How clip playback works today](#how-clip-playback-works-today)
 - [Measurements](#measurements)
 - [Looping: should every pass get new clip sources?](#looping-should-every-pass-get-new-clip-sources)
+- [A typical script](#a-typical-script)
 - [Findings](#findings), most promising first
 - [Summary](#summary)
 
@@ -223,6 +224,53 @@ start time added. A loop is then the same code path as plain playback, and there
 
 ---
 
+## A typical script
+
+Most EarSketch scripts have about **10 tracks with 2-20 clips each** (20-200 clips), a few effects (mostly VOLUME,
+sometimes a REVERB or a DELAY), and the metronome off. The numbers above use large songs to make costs visible; this
+section measures the typical size. Assumed: 32 measures at 120 BPM (64 s), so the metronome adds 128 clicks.
+`bench/loop-bench.html` with `loop=64&passes=2`, looping the whole song; raw numbers in
+`bench/loop-results-typical-2026-12-05-mac.json`.
+
+| Clip sources, looping the whole song | Today | Lookahead, 3 s window |
+|---|---|---|
+| 10 tracks × 2 clips | 3.1 ms/s | 1.8 ms/s |
+| 10 tracks × 20 clips | 15.3 ms/s | 2.6 ms/s |
+| Metronome, off (128 muted clicks) | 8.7 ms/s | 0.7 ms/s |
+| **Typical clips + metronome** | **12-24 ms/s** | **2.5-3.3 ms/s** |
+
+The effects of the same script, from experiment 9a:
+
+| Effects | ms/s |
+|---|---|
+| 10 × VOLUME | 8 |
+| + 1 DELAY | 1.8 |
+| + 1 REVERB | 11.7 |
+| **Typical effects** | **8-22 ms/s** |
+
+What that means:
+
+- **In loop mode, a typical script's clip sources cost about as much as all its effects.** Together that's
+  ~20-45 ms/s, 2-4.5% of one core on this Mac. A Chromebook is slower (not yet measured), but a typical script
+  shouldn't drop out by itself. The reported dropouts came from leaked graphs (fixed on
+  `audio-perf-fix-effect-graph-leak`) and from heavy scripts (many tracks, slices, reverbs), so the large-song
+  numbers above still matter for those.
+- **The muted metronome is the largest single clip cost in a typical script**: 8.7 ms/s while looping, about one
+  REVERB, for clicks nobody hears. With 2 clips per track it's ~75% of the clip-source cost. Skipping it
+  (finding 2) is a few lines and helps every script.
+- **Lookahead** saves another 1.3-12.7 ms/s for typical scripts in loop mode. That's real, but it's medium effort
+  and mainly matters for scripts at the 20-clips-per-track end and above.
+- **Without looping**, the cost at Play is the same as one pass waiting (20-200 clips + 128 clicks: 10-23 ms/s)
+  and falls to zero by the end of the song.
+- **Muted tracks (finding 3)** hardly matter here: a muted VOLUME keeps ~0.2 ms/s, a muted REVERB ~2.8 ms/s
+  (24% share from the bench, not measured on REVERB itself).
+- **Overlapped clips (finding 4)** are rare in typical scripts; that finding is for slice-heavy live coding.
+- For comparison, VOLUME is ~100% plumbing (experiment 7), so the effect refactors in `effect-refactors.md` would
+  cut the 8 ms/s of 10 VOLUMEs to a fraction. For a typical script, the metronome fix and the VOLUME refactor are
+  the two biggest wins per line of code.
+
+---
+
 ## Findings
 
 Each finding says what the code does, why it costs, what to change, whether the change can alter the sound,
@@ -413,17 +461,21 @@ Measured or obviously small; listed so they aren't rediscovered.
 
 ### Suggested order
 
+Ordered for typical scripts first, then heavy ones (see [A typical script](#a-typical-script)):
+
 1. **Finding 2, first step** (skip track 0 clips when the metronome is off, and in export): a few lines, no
-   behavior change, and it removes the most common pointless sources.
-2. **Finding 4**: run-time win for slice-heavy live coding, independent of playback.
-3. **Finding 1**: the largest audio-thread win, and it simplifies loop passes on the loop-graph branch. Do it on
-   top of that branch.
-4. **Finding 3** after the effect refactors, if muted chains still cost something.
-5. **Finding 5** whenever a Chromebook is available for testing.
+   behavior change, and the largest clip cost in a typical script (~9 ms/s, about one REVERB).
+2. **Finding 1** (lookahead, wrapping at the loop end): another 1-13 ms/s for typical scripts in loop mode, and
+   26-138 ms/s for large songs. Do it on top of the loop-graph branch.
+3. **Finding 5** whenever a Chromebook is available: cheap, and it helps any script against occasional spikes.
+4. **Finding 4** for slice-heavy live coding (run time, not playback).
+5. **Finding 3** only if heavy scripts with muted reverbs still drop out after the effect refactors.
 
 ### Open questions
 
 - Real-time confirmation of the waiting-source cost (offline and real-time contexts share render code, but
   dropouts are what matter).
+- How long a typical song is. The typical-script numbers assume 32 measures; clip and metronome costs scale with
+  length, effect costs don't.
 - The same bench on a Chromebook, and in Firefox and Safari: the waiting cost is a Chromium implementation detail
   and may be different or absent elsewhere.

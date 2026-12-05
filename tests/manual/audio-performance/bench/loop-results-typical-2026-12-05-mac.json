@@ -1,0 +1,104 @@
+{
+  "10x2": {
+    "tracks": 10,
+    "clipsPerPass": 20,
+    "loop": 64,
+    "passes": 2,
+    "reps": 5,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+    "render": {
+      "today: whole next pass at each pass start": {
+        "ms": 394.5,
+        "msPerS": 3.08203125,
+        "created": 40
+      },
+      "lookahead: 3 s window, 1 s tick": {
+        "ms": 229.4000005722046,
+        "msPerS": 1.7921875044703484,
+        "created": 40
+      },
+      "lookahead: 1 s window, 0.25 s tick": {
+        "ms": 229,
+        "msPerS": 1.7890625,
+        "created": 40
+      },
+      "pre-mixed: 1 looping source per track": {
+        "ms": 213.5,
+        "msPerS": 1.66796875,
+        "created": 10
+      }
+    },
+    "mixdown": {
+      "ms": 91.89999961853027,
+      "mb": 225.792
+    }
+  },
+  "10x20": {
+    "tracks": 10,
+    "clipsPerPass": 200,
+    "loop": 64,
+    "passes": 2,
+    "reps": 5,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+    "render": {
+      "today: whole next pass at each pass start": {
+        "ms": 1959.7000007629395,
+        "msPerS": 15.310156255960464,
+        "created": 400
+      },
+      "lookahead: 3 s window, 1 s tick": {
+        "ms": 336.1000003814697,
+        "msPerS": 2.6257812529802322,
+        "created": 400
+      },
+      "lookahead: 1 s window, 0.25 s tick": {
+        "ms": 273.9000005722046,
+        "msPerS": 2.1398437544703484,
+        "created": 400
+      },
+      "pre-mixed: 1 looping source per track": {
+        "ms": 221.89999961853027,
+        "msPerS": 1.7335937470197678,
+        "created": 10
+      }
+    },
+    "mixdown": {
+      "ms": 88.30000019073486,
+      "mb": 225.792
+    }
+  },
+  "1x128": {
+    "tracks": 1,
+    "clipsPerPass": 128,
+    "loop": 64,
+    "passes": 2,
+    "reps": 5,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+    "render": {
+      "today: whole next pass at each pass start": {
+        "ms": 1116.0999994277954,
+        "msPerS": 8.719531245529652,
+        "created": 256
+      },
+      "lookahead: 3 s window, 1 s tick": {
+        "ms": 85.10000038146973,
+        "msPerS": 0.6648437529802322,
+        "created": 256
+      },
+      "lookahead: 1 s window, 0.25 s tick": {
+        "ms": 74,
+        "msPerS": 0.578125,
+        "created": 256
+      },
+      "pre-mixed: 1 looping source per track": {
+        "ms": 38.5,
+        "msPerS": 0.30078125,
+        "created": 1
+      }
+    },
+    "mixdown": {
+      "ms": 11,
+      "mb": 22.5792
+    }
+  }
+}
