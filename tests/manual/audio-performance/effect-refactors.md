@@ -737,3 +737,75 @@ flowchart LR
 ```
 
 **After: 5 nodes (1 with MIX at 1 and no BYPASS), 0 sources, ~0.6-0.8 ms/s (from 2.2).**
+
+---
+
+## TREMOLO
+
+**Today: 25 nodes, 8 sources + 1 LFO, 2.5 ms/s. 0.2% of calls; 18% ramps.**
+
+An LFO (sine, TREMOLO_FREQ Hz) through a depth gain (TREMOLO_AMOUNT, dB to linear, 0.5 at the default -6 dB)
+drives `inputGain.gain`. `inputGain` keeps its default base gain of 1, so the gain swings 1 ± depth (0.5-1.5 at
+the defaults). A fixed 0.2 feedback loop runs from `inputGain`'s output back to its input through a "1-sample"
+`DelayNode`. Web Audio clamps a delay inside a cycle to at least one render quantum, so the loop is really 128
+samples (2.9 ms), which adds a faint comb coloration at multiples of ~345 Hz (the REVERB worklet work ran into
+this same rule). The LFO genuinely needs audio rate; the rest is plumbing.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    tin["input"]:::wrap --> tig["inputGain"]:::ar
+    tig --> twet["wetLevel"]:::ar --> tbyp["bypass (wet)"]:::ar --> tout["out"]:::wrap
+    tin --> tdry["dryLevel"]:::ar --> tbyp
+    tin --> tbdry["bypassDry"]:::ar --> tout
+    tig --> tfb["feedback<br/>(x0.2)"]:::dsp --> tsd["'1-sample' delay<br/>(really 128)"]:::dsp --> tig
+    tlfo(["LFO oscillator<br/>(always running)"]):::csn --> tlg["LFO depth gain"]:::ar
+    tlg -.->|"gain"| tig
+    tFREQ(["TREMOLO_FREQ"]):::csn -.->|"frequency"| tlfo
+    tAMT(["TREMOLO_AMOUNT"]):::csn -.->|"gain"| tlg
+    tMIX(["MIX"]):::csn -.-> twet
+    tMIX -.->|"via inverter"| tdry
+    tBYP(["BYPASS"]):::csn -.-> tbdry
+    tBYP -.->|"via inverter"| tbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Direct schedules** on `lfo.frequency` (TREMOLO_FREQ) and the depth gain (TREMOLO_AMOUNT). *Same sound.*
+2. **Bake a constant depth into the oscillator.** When TREMOLO_AMOUNT is never automated, build the LFO from
+   `createPeriodicWave([0, 0], [0, depth], { disableNormalization: true })`: a sine with peak `depth`, so the depth
+   gain goes away. Chrome's built-in sine is also a wavetable, so this should match to float rounding; confirm
+   with a render comparison. *Same sound.* (Saves one gain; small.)
+3. **Shared wrapper.** *Same sound.*
+4. Optional, **changes the sound**: drop the feedback loop (2 nodes). A tremolo doesn't need feedback, and the
+   128-sample comb it creates is almost certainly unintended. Separately, the LFO starts when the graph is built,
+   not on the beat, so its phase is arbitrary and jumps at every loop pass and seek; starting it at the play time
+   with a beat-aligned phase would make tremolo repeatable.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    tin["input"]:::wrap --> tig["inputGain<br/>(base 1)"]:::ar
+    tig --> twet["wet gain"]:::js --> tout["out"]:::wrap
+    tin --> tdry["dry gain"]:::js --> tout
+    tig --> tfb["feedback (x0.2)"]:::dsp --> tsd["delay<br/>(128 samples in the cycle)"]:::dsp --> tig
+    tlfo(["LFO oscillator<br/>frequency scheduled<br/>peak = depth (PeriodicWave)"]):::csn -.->|"gain"| tig
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 8 nodes (9 if TREMOLO_AMOUNT is automated), 1 running source (the LFO), ~0.95 ms/s (from 2.5); 6 nodes
+and ~0.65 ms/s without the feedback loop.**
