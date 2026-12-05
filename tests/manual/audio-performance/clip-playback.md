@@ -18,6 +18,7 @@ Contents:
 - [Looping: should every pass get new clip sources?](#looping-should-every-pass-get-new-clip-sources)
 - [A typical script](#a-typical-script)
 - [An extreme script](#an-extreme-script)
+- [A pathological script: 25,600 `makeBeat` hits](#a-pathological-script-25600-makebeat-hits)
 - [Findings](#findings), most promising first
 - [Summary](#summary)
 
@@ -311,6 +312,108 @@ What that means:
 
 ---
 
+## A pathological script: 25,600 `makeBeat` hits
+
+Shared by the team as a script that makes the page crawl (`scripts/visual_load.py`):
+
+```py
+from earsketch import *
+makeBeat(OS_LOWTOM04, 1, 1, "0"*16*16*100)
+setEffect(1, VOLUME, GAIN, -12)
+```
+
+The beat string has 25,600 steps, all hits, at 16 steps per measure: **25,600 clips over 1,600 measures**, each a
+16th note long, plus **6,400 metronome clicks**. Every clip has the same slice, so `clipCache` holds one buffer and
+audio preparation is cheap. Everything else scales with the clip count.
+
+Measured on 2026-12-05: Apple Silicon Mac, Playwright's Chromium 147, headed, **dev build** (React development
+mode is a few times slower than production, so the React numbers are pessimistic; the browser's rendering numbers
+aren't affected). Routines: `scripts/measure-daw-load.js`, `scripts/paint-ab.js`, `scripts/audio-underruns.js`
+(run with `playwright-cli run-code --filename=...`).
+
+### What the user sees
+
+| Phase | Main thread busy | Frame rate | Longest freeze |
+|---|---|---|---|
+| Run (click until the DAW is drawn) | 92% of 13 s | 1.3 fps | 9.4 s |
+| Idle, nothing happening | 21% | 18 fps | 0.9 s |
+| Move the editor cursor to another line, 10 times | 81% of 27 s (~2.5 s per move) | 3.4 fps | 2.9 s |
+| Playing | 79% | 2.6 fps | 3.4 s |
+| Audio while playing | **100% of the time in underrun: silent** | | |
+
+The DAW holds 25,600 clip `<button>`s, 25,609 `<canvas>` elements and 112,000 DOM elements in total. Nothing is
+virtualized: the whole 1,600-measure timeline (64,000 px wide) is in the DOM, while ~25 measures (~400 clips) are
+on screen.
+
+### Where the time goes
+
+**1. Every clip has its own canvas, and with 25,600 of them the page repaints on every frame.** At idle with the
+clips in the DAW, Chrome repainted the whole document every frame: 56 paints in 2 s at 12-26 ms each (two traces), plus
+~3.4 ms of layerizing per frame. Hiding parts of the clips with injected CSS isolates it:
+
+| Idle, 2 s | Paints | Paint time |
+|---|---|---|
+| As is | 56 | 1,450 ms |
+| Clip canvases hidden | 7 | 97 ms |
+| Clip labels hidden | 31 | 876 ms |
+| Clips hidden | 0 | 0 |
+| No script run yet (4 s) | 8 | 3 ms |
+
+No invalidation was recorded for those paints, and no CSS animations were running, so the canvases themselves
+keep the document dirty. The likely cause is Chrome's canvas resource limits with tens of thousands of 2D
+canvases, not verified. This branch's Debug panel runs a `requestAnimationFrame` loop that asks for a frame every
+vsync; on `main`, which has no Debug panel, idle frames may be rarer, but every frame that does happen (playhead,
+hover, any state change) pays the 12-26 ms paint. Each clip is ~2.5 px wide at this zoom, so its waveform isn't
+readable anyway.
+
+**2. Every `Clip` re-renders on any change it subscribes to, and each render translates five strings.** Each
+`Clip` (`DAW.tsx:457`) has seven `useSelector`s, including the editor's cursor line (`selectEditorCursorLine`) and
+`selectScriptMatchesDAW`. Moving the cursor to another line dispatches `setEditorCursorLine`
+(`Editor.tsx:605`), the selected value changes for every clip, and all 25,600 re-render. Each render builds its
+aria labels with five `t()` calls. Profile of the Run's first render: React ~9.1 s, of which `Clip` ~6.5 s and
+**i18next 4.3 s**, plus ~8.3 s of native style/layout/paint. In the cursor-move profile, ~73% was native
+rendering and i18next was the largest JavaScript cost.
+
+**3. Playback re-renders the whole DAW every 60 ms.** `playPosition` is React state on the root `DAW`
+(`plan-daw-redraw.md`), so every tick re-renders 25,600 clips, then repaints. `updatePlayArrows` also scans every
+clip per tick (`DAW.tsx:1304`).
+
+**4. Audio: 32,000 sources wait at Play.** At ~0.07 ms/s each (bench), that is ~2.2 s of render work per second of
+audio. Measured in real time with `AudioContext.playbackStats`: **8.04 s of underrun in 8 s of playback, 1,503
+underrun events**: the song is silence. This is the real-time confirmation of the waiting-source cost (finding 1).
+
+**5. `postRun` spends ~0.7 s in `checkOverlap`.** These clips don't overlap, so nothing is removed and the inner
+loop scans to the end of the track for every clip: 25,600² / 2 ≈ 330 million comparisons. Timed in Node: 738 ms
+today, **0.5 ms** with the early exit from finding 7. That's ~40% of this script's 1.8 s `postRun`.
+
+### What to change
+
+Visual (DAW), most effect first:
+
+- **Stop giving each clip a canvas.** Skip the waveform when a clip is narrower than ~8 px (cheapest, and the
+  waveform is unreadable there anyway), or draw each track's waveforms into one canvas covering the visible range.
+  Measured effect of hiding the canvases: idle paints 56 → 7 per 2 s.
+- **Render only the clips near the visible range** (horizontal virtualization). Clips are sorted by measure, so
+  the visible range is a binary search. ~400 of 25,600 clips on screen here. Accessibility needs care, since
+  clips are tab stops with aria labels and Ctrl+I jumps from code to a clip: tabbing past the last rendered clip,
+  or Ctrl+I to an off-screen clip, must scroll first and then focus. An alternative is one tab stop per track with
+  arrow keys between clips (roving `tabindex`), which also shortens the tab order for big scripts; a design
+  decision for the team.
+- **Make `Clip` cheap and memoized.** Lift the cursor-line and script-matches-DAW selectors to `Track`, pass each
+  clip a `highlighted` boolean, and wrap `Clip` in `React.memo`; a cursor move then re-renders only the clips whose
+  highlight changes. Build the aria strings once per clip (memo on the clip) or only on focus, instead of five
+  `t()` calls per render.
+- **`plan-daw-redraw.md`** (play position out of React state) for playback, and dispatch the play arrows only when
+  they change.
+
+Audio and run time: findings 1 (lookahead: ~32,000 waiting sources → a window's worth), 2 (metronome: 6,400 of
+them) and 7 (`checkOverlap` early exit: 738 → 0.5 ms).
+
+Not measured yet: the same script on a production build and on a Chromebook, and how each fix changes the
+numbers above. Each can be checked with the same three routines.
+
+---
+
 ## Findings
 
 Each finding says what the code does, why it costs, what to change, whether the change can alter the sound,
@@ -475,8 +578,10 @@ Measured or obviously small; listed so they aren't rediscovered.
 - On the loop-graph branch, each source's `ended` listener removes it with `indexOf` + `splice`: 0.2 ms per 2,000.
   A `Set` is O(1) per removal, but it doesn't matter at these sizes.
 - `checkOverlap`'s inner loop scans to the end of the track although clips are sorted (`postRun.ts:334-348`).
-  Breaking at the first clip that starts at or after `clipEnd - margin` gives the same result; 1.2 → 0.5 ms for
-  2,000 clips.
+  Breaking at the first clip that starts at or after `clipEnd - margin` gives the same result. Small when clips
+  overlap (the track shrinks as it goes: 1.2 → 0.5 ms for 2,000 random clips), but **O(n²) when they don't**:
+  25,600 back-to-back `makeBeat` hits take 738 ms today and 0.5 ms with the early exit (see
+  [the pathological script](#a-pathological-script-25600-makebeat-hits)). Worth doing first: it's one line.
 - `loadBuffers` calls `getSound` once per clip rather than once per sound, and `getClipTempo` awaits once per clip
   (`postRun.ts:97-127`). Not measured; a few ms at most.
 - `TempoMap.measureToTime` walks the tempo points from the start on every call (`tempo.ts:91-113`), and
@@ -501,7 +606,10 @@ Measured or obviously small; listed so they aren't rediscovered.
 
 ### Suggested order
 
-Ordered for typical scripts first, then heavy ones (see [A typical script](#a-typical-script)):
+Ordered for typical scripts first, then heavy ones (see [A typical script](#a-typical-script)). First of all, two
+one-line fixes for scripts with thousands of clips (see
+[the pathological script](#a-pathological-script-25600-makebeat-hits)): the `checkOverlap` early exit (finding 7), and
+no waveform canvas for clips narrower than ~8 px.
 
 1. **Finding 2, first step** (skip track 0 clips when the metronome is off, and in export): a few lines, no
    behavior change, and the largest clip cost in a typical script (~9 ms/s, about one REVERB).

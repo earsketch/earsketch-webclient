@@ -76,3 +76,10 @@ Behavior to check by hand:
 
 Low: no audio changes. Steps 1 and 2 are separate commits so each one's effect shows. Seek and drag-to-loop are
 the parts most likely to break, because they also set the position.
+
+## See also
+
+`clip-playback.md`, "A pathological script" (experiment 13): with 25,600 clips, the DAW also repaints every frame
+because each clip has its own canvas, and every editor cursor line change re-renders all clips (2-3 s each).
+Proposed there: no canvas for clips under ~8 px, horizontal virtualization, `Clip` memoized with the cursor-line
+selector lifted to `Track`, aria strings built once.

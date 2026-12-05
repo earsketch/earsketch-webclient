@@ -686,3 +686,29 @@ Same setup as 12b with 500-1,000 clips (10 tracks × 50 / 100). Raw numbers in
 
 With the metronome (8.7) that's 45-83 ms/s of clip sources against 14-38 ms/s of effects (3 VOLUME, 1-3 REVERB):
 at this size clip sources cost more than the effects, and lookahead removes 90-95% of them.
+
+## 2026-12-05: Experiment 13, a script with 25,600 clips (DAW visual load)
+
+`scripts/visual_load.py` (team-supplied): `makeBeat(OS_LOWTOM04, 1, 1, "0"*16*16*100)` = 25,600 clips over 1,600
+measures, plus 6,400 metronome clicks. Measured in a headed playwright-cli session against a dev build on :8893 with
+the local API (Apple Silicon Mac, Chromium 147), with `scripts/measure-daw-load.js`, `paint-ab.js`,
+`audio-underruns.js` and CDP CPU profiles/traces.
+
+| Phase | Busy | fps | Longest freeze |
+|---|---|---|---|
+| Run | 92% of 13 s | 1.3 | 9.4 s |
+| Idle | 21% | 18 | 0.9 s |
+| Editor cursor line changes (10) | 81% of 27 s | 3.4 | 2.9 s |
+| Playing | 79% | 2.6 | 3.4 s |
+
+- DOM: 25,600 clip buttons, 25,609 canvases, 112k elements; nothing virtualized.
+- Idle: the document repaints every frame while the clips exist (56 paints / 2 s, 1.45 s). Hiding the clip
+  canvases drops it to 7 paints / 97 ms; no paint invalidations or CSS animations were recorded.
+- Cursor line changes re-render every `Clip` (each subscribes to `selectEditorCursorLine`); five `t()` calls per
+  render make i18next the largest JS cost (4.3 s of the Run's ~9.1 s React render).
+- Audio: `playbackStats` shows 8.04 s of underrun in 8 s of playback (1,503 events): silent. ~32,000 waiting
+  sources x 0.07 ms/s ≈ 2.2 s/s, matching experiment 11's per-source cost. First real-time confirmation.
+- `postRun` 1.8 s, of which `checkOverlap` ~0.7 s: no overlaps, so the inner loop always scans to the end
+  (O(n²)). Node: 738 ms today, 0.5 ms with the early exit.
+
+Write-up and proposed changes: `clip-playback.md`, "A pathological script".
