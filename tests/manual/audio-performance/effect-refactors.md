@@ -314,3 +314,55 @@ flowchart LR
 ```
 
 **After: 4 nodes (input, 2 gains, merger), 0 sources, ~0.28 ms/s (from 1.1). With `StereoPannerNode`: 1 node.**
+
+---
+
+## COMPRESSOR
+
+**Today: 15 nodes, 6 sources, 2.4 ms/s. 0.3% of calls; 11% ramps.**
+
+One `DynamicsCompressorNode` (attack 10 ms, release 150 ms, knee 3 dB fixed) inside the BYPASS wrapper. Ratio and
+threshold are k-rate by spec, so the parameter signals are read once per block. The compressor node itself is
+1.97 of the 2.4 ms/s; the plumbing is the other ~0.4.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    cin["input"]:::wrap --> ccomp["compressor"]:::ar
+    ccomp --> cbyp["bypass (wet)"]:::ar --> cout["out"]:::wrap
+    cin --> cbdry["bypassDry"]:::ar --> cout
+    cBYP(["BYPASS"]):::csn -.-> cbdry
+    cBYP -.->|"via inverter"| cbyp
+    cTHR(["COMPRESSOR_THRESHOLD"]):::csn -.->|"threshold"| ccomp
+    cRAT(["COMPRESSOR_RATIO"]):::csn -.->|"ratio"| ccomp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Plain values / direct schedules** on `threshold` and `ratio`. *Same sound.*
+2. **Shared wrapper**: no wrapper when BYPASS is unused. *Same sound.*
+3. Nothing more to gain inside: the compressor is one native node. If many tracks compress with the same
+   settings, a shared compressor bus would cut it to one instance, but compressing a sum is not the same as
+   summing compressed tracks (**changes the sound**), so this isn't recommended. Applying COMPRESSOR on the mix
+   track (track 0) already gets that behavior when a student wants it.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    cin["previous node"]:::wrap --> ccomp["compressor<br/>threshold, ratio: plain values<br/>or schedules"]:::js --> cout["next node"]:::wrap
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 1 node, 0 sources, ~2.0 ms/s (from 2.4).** A small saving: COMPRESSOR is cheap in nodes but the native
+compressor costs about 3 biquads.
