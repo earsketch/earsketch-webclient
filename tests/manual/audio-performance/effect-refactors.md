@@ -1213,3 +1213,85 @@ flowchart LR
 
 **After: per track, 1 node (MIX at 1) to 5 (wet/dry wrapper) and ~6.5 ms/s; on a shared bus, ~2 nodes and
 ~0.4 ms/s per track plus one reverb per distinct setting.**
+
+---
+
+## CHORUS
+
+**Today: 65 nodes, 26 sources + 1 LFO, 7.4 ms/s, the most nodes of any effect. 1.4% of calls; 8% ramps.**
+
+Eight delay "voices", always all built, each followed by its own voice gain with its own `makeParam` (voice 1
+defaults to gain 1, voices 2-8 to 0). CHORUS_NUMVOICES sets the gains of voices 1..n to 1 and never sets any
+back to 0, so after `NUMVOICES = 4` then `2`, four voices still play. CHORUS_LENGTH (ms) and one shared LFO
+(CHORUS_RATE Hz, depth CHORUS_MOD / 1000 s) drive the delay time of all eight.
+
+The key observation: **every voice is the same signal.** All eight delays take the same input, and their
+`delayTime`s are driven by the same CHORUS_LENGTH sources and the same LFO, so each voice computes exactly the
+same delayed signal. n active voices are one voice times n. Today's CHORUS_NUMVOICES is effectively a wet-level
+boost, and 7 of the 8 delay lines (plus 16 sources) are redundant work.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    cin["input"]:::wrap --> cdl["8 delays<br/>(one per voice)"]:::ar
+    cvg --> cwet["wetLevel"]:::ar --> cbyp["bypass (wet)"]:::ar --> cout["out"]:::wrap
+    cin --> cdry["dryLevel"]:::ar --> cbyp
+    cin --> cbdry["bypassDry"]:::ar --> cout
+    cdl --> cvg["8 voice gains"]:::ar
+    clfo(["LFO oscillator<br/>(always running)"]):::csn --> clg["LFO depth gain"]:::ar
+    clg -.->|"x8 delayTime"| cdl
+    cLEN(["CHORUS_LENGTH"]):::csn -.->|"x8 delayTime"| cdl
+    cRATE(["CHORUS_RATE"]):::csn -.->|"frequency"| clfo
+    cMOD(["CHORUS_MOD"]):::csn -.->|"gain"| clg
+    cVOICE(["8 voice params<br/>(CHORUS_NUMVOICES)"]):::csn -.->|"x8 gain"| cvg
+    cMIX(["MIX"]):::csn -.-> cwet
+    cMIX -.->|"via inverter"| cdry
+    cBYP(["BYPASS"]):::csn -.-> cbdry
+    cBYP -.->|"via inverter"| cbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **One delay line instead of eight.** Its `delayTime.value` is CHORUS_LENGTH (or a direct schedule), with the
+   LFO connected on top. *Same sound*, to float rounding (`n · y` instead of `y + y + ... + y`).
+2. **One voice-count gain instead of eight voice gains.** Replay today's per-voice logic in JavaScript (each
+   NUMVOICES point sets or ramps voices 1..n toward 1, voice 1 starts at 1) and schedule the **sum** of the voice
+   gains on one gain. Each voice's envelope is piecewise linear with the same breakpoints, so the sum is too,
+   and the schedule is exact. Keep the quirks (voices never turn off; playback from mid-song only applies the
+   most recent point) so existing projects sound the same. *Same sound.* Unautomated, it is just
+   `gain.value = n`.
+3. **Fold the voice count into the wet gain**: wet = n · (1-BYPASS) · MIX, exact under the same "not two ramps
+   at once" condition as the shared wrapper. Saves one more node. *Same sound.*
+4. **Bake a constant CHORUS_MOD into the LFO** with a `PeriodicWave` (see [TREMOLO](#tremolo)), dropping the depth
+   gain. Direct schedule on `lfo.frequency`. *Same sound* (confirm by render).
+5. **Shared wrapper.** *Same sound.*
+6. Optional, **changes the sound**: make CHORUS a real chorus, with each voice at a different LFO phase and base
+   delay, so voices thicken the sound instead of just raising its level. That needs one delay per *active*
+   voice again (build only up to the largest NUMVOICES in the envelope, never all 8), and existing projects
+   that set NUMVOICES would sound different and quieter. A team decision, separate from the efficiency work.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    cin["input"]:::wrap --> cdl["1 delay<br/>delayTime.value = LENGTH"]:::ar --> cwet["wet gain<br/>n voices · (1-BYPASS) · MIX<br/>(scheduled)"]:::js --> cout["out"]:::wrap
+    cin --> cdry["dry gain<br/>1 - MIX·(1-BYPASS)"]:::js --> cout
+    clfo(["LFO oscillator<br/>peak = CHORUS_MOD (PeriodicWave)<br/>frequency scheduled"]):::csn -.->|"delayTime (adds)"| cdl
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 6 nodes (8 with CHORUS_MOD automated and the voice gain kept separate), 1 running source (the LFO),
+~0.9 ms/s (from 7.4), with the same sound.** The biggest per-instance saving in this document: 65 nodes to 6,
+about 88% of the cost.
