@@ -273,21 +273,21 @@ config:
   layout: dagre
 ---
 flowchart LR
-    vin["input"]:::wrap --> vgain["volume gain<br/>= 0 + default + gate·auto"]:::dspAr --> vwet["bypass (wet)<br/>= 1 - b"]:::wrapAr --> vout["out"]:::wrap
-    vin --> vdry["bypassDry<br/>= 0 + b"]:::wrapAr --> vout
+    vin["input<br/><i>GainNode</i>"]:::wrap --> vgain["volume gain<br/>= 0 + default + gate·auto<br/><i>GainNode</i>"]:::dspAr --> vwet["bypass (wet)<br/>= 1 - b<br/><i>GainNode</i>"]:::wrapAr --> vout["out<br/><i>GainNode</i>"]:::wrap
+    vin --> vdry["bypassDry<br/>= 0 + b<br/><i>GainNode</i>"]:::wrapAr --> vout
     subgraph GAINp["GAIN parameter: 3 nodes"]
-        gDef(["default source<br/>offset 1.0 (0 dB)"]):::src
-        gAuto(["automation source<br/>offset = value - 1.0"]):::src --> gGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrap
+        gDef(["default source<br/>offset 1.0 (0 dB)<br/><i>ConstantSourceNode</i>"]):::src
+        gAuto(["automation source<br/>offset = value - 1.0<br/><i>ConstantSourceNode</i>"]):::src --> gGate["gate<br/>1, or 0 if DAW-bypassed<br/><i>GainNode</i>"]:::wrap
     end
     gDef -.->|"gain"| vgain
     gGate -.->|"gain"| vgain
     subgraph BYPp["BYPASS parameter: 3 nodes"]
-        bDef(["default source<br/>offset 0"]):::src
-        bAuto(["automation source<br/>offset = b"]):::src --> bGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrap
+        bDef(["default source<br/>offset 0<br/><i>ConstantSourceNode</i>"]):::src
+        bAuto(["automation source<br/>offset = b<br/><i>ConstantSourceNode</i>"]):::src --> bGate["gate<br/>1, or 0 if DAW-bypassed<br/><i>GainNode</i>"]:::wrap
     end
     bDef -.->|"gain"| vdry
     bGate -.->|"gain"| vdry
-    bDef --> inv["inverter<br/>(x -1)"]:::wrap
+    bDef --> inv["inverter<br/>x -1<br/><i>GainNode</i>"]:::wrap
     bGate --> inv
     inv -.->|"gain (adds -b to 1)"| vwet
     style GAINp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
@@ -322,7 +322,7 @@ config:
   layout: dagre
 ---
 flowchart LR
-    vin["previous node"]:::wrap --> vgain["volume gain<br/>b + (1-b)·GAIN<br/>(scheduled)"]:::dspJs --> vnext["next node"]:::wrap
+    vin["previous node<br/>track gain or previous effect<br/><i>AudioNode</i>"]:::wrap --> vgain["volume gain<br/>b + (1-b)·GAIN, scheduled<br/><i>GainNode</i>"]:::dspJs --> vnext["next node<br/>next effect or mix<br/><i>AudioNode</i>"]:::wrap
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
