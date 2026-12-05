@@ -2156,7 +2156,6 @@ flowchart LR
     end
     cMODDef -.->|"gain.value"| clg
     cMODGate -.->|"gain.value"| clg
-    end
     subgraph cMIXP["MIX Parameter: 3 Nodes"]
         cMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
         cMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> cMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
