@@ -159,8 +159,12 @@ BYPASS and MIX folded into a single wet/dry pair.
 
 ### Today
 
-Every parameter is `makeParam`: 2 always-running `ConstantSourceNode`s + a gate gain, driving the real AudioParam
-at audio rate. Every effect has the BYPASS crossfade (5 gains + BYPASS parameter = 8 nodes), and every effect
+Every parameter is `makeParam`: 3 nodes driving the real AudioParam(s) at audio rate. A **default source**
+(`ConstantSourceNode`, named `bypass` in the code) holds the default value; an **automation source** (a second
+`ConstantSourceNode`) holds the script's value minus the default and carries `setEffect` schedules; a **gate**
+(`GainNode`, 1, or 0 when DAW-bypassed) passes the automation through. Target AudioParams have their own `.value`
+forced to 0, so each adds up to default + gate × (value - default). Details and VOLUME worked through in
+`effect-graph.md` section 3a; the [VOLUME](#volume) section below draws all 6 parameter nodes. Every effect has the BYPASS crossfade (5 gains + BYPASS parameter = 8 nodes), and every effect
 with MIX adds another crossfade (3 gains + MIX parameter = 6 nodes). Shown here for an effect with MIX:
 
 ```mermaid
@@ -256,17 +260,38 @@ they are the worst case for effects whose MIX is left at its default of 1.
 One gain of real work. Everything else is the BYPASS crossfade and the two parameters (GAIN, BYPASS). Experiment
 9 adds it up exactly: 8 gains x ~0.07 + 4 sources x 0.05 = 0.76 ms/s against 0.77 measured. All of it is overhead.
 
+Drawn with every node: GAIN and BYPASS are each a default source, an automation source and a gate. GAIN's default
+source holds 1.0 (0 dB) and its automation source the script's value minus 1.0, so `volume.gain` (forced to 0)
+adds up to the script's value. BYPASS's sources hold 0 and b; they feed `bypassDry.gain` (forced to 0, so b) and,
+through the inverter, `bypass.gain` (kept at 1, so 1 - b). All 12: 5 wrapper nodes (`input`, `out`, `bypass`,
+`bypassDry`, `inverter`) + 1 volume gain + 3 + 3 parameter nodes. Values worked through in `effect-graph.md`
+section 3a ("Worked example: VOLUME's two parameters").
+
 ```mermaid
 ---
 config:
   layout: dagre
 ---
 flowchart LR
-    vin["input"]:::wrap --> vgain["volume gain"]:::dspAr --> vwet["bypass (wet)"]:::wrapAr --> vout["out"]:::wrap
-    vin --> vdry["bypassDry"]:::wrapAr --> vout
-    vGAIN(["GAIN<br/>(3 nodes)"]):::src -.-> vgain
-    vBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> vdry
-    vBYP -.->|"via inverter"| vwet
+    vin["input"]:::wrap --> vgain["volume gain<br/>= 0 + default + gate·auto"]:::dspAr --> vwet["bypass (wet)<br/>= 1 - b"]:::wrapAr --> vout["out"]:::wrap
+    vin --> vdry["bypassDry<br/>= 0 + b"]:::wrapAr --> vout
+    subgraph GAINp["GAIN parameter: 3 nodes"]
+        gDef(["default source<br/>offset 1.0 (0 dB)"]):::src
+        gAuto(["automation source<br/>offset = value - 1.0"]):::src --> gGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrap
+    end
+    gDef -.->|"gain"| vgain
+    gGate -.->|"gain"| vgain
+    subgraph BYPp["BYPASS parameter: 3 nodes"]
+        bDef(["default source<br/>offset 0"]):::src
+        bAuto(["automation source<br/>offset = b"]):::src --> bGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrap
+    end
+    bDef -.->|"gain"| vdry
+    bGate -.->|"gain"| vdry
+    bDef --> inv["inverter<br/>(x -1)"]:::wrap
+    bGate --> inv
+    inv -.->|"gain (adds -b to 1)"| vwet
+    style GAINp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style BYPp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
