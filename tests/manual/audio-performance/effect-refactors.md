@@ -1,0 +1,207 @@
+# Effect Refactors: Making Each Effect Cheaper
+
+One section per effect: what it builds today, where the cost goes, and how to make it cheaper, with before and
+after audio graphs. Builds on `effect-graph.md` (how the graph is built, the building blocks, the refactor
+stages) and on the measurements in `process.md` (experiments 2, 7 and 9, and the REVERB worklet and shared bus
+entries on `audio-perf-fix-reverb-worklet-bus`). Code references are to `src/audio/effectlibrary.ts` unless noted.
+
+Each section marks its changes as **same sound** (should pass an offline render comparison against today's
+graph) or **changes the sound** (needs a listening check and team sign-off). Projected costs come from adding up
+experiment 9's per-node costs (9b), not from measuring the refactored effect, so treat them as estimates until
+benchmarked with `bench/effect-bench.html`.
+
+Contents:
+
+- [Every effect, counted](#every-effect-counted)
+- [How scripts use each effect](#how-scripts-use-each-effect)
+- [Shared changes: the wrapper and parameters](#shared-changes-the-wrapper-and-parameters)
+- One section per effect, in table order: [VOLUME](#volume), [PAN](#pan), [COMPRESSOR](#compressor),
+  [DISTORTION](#distortion), [WAH](#wah), [PITCHSHIFT](#pitchshift), [FILTER](#filter), [DELAY](#delay),
+  [BANDPASS](#bandpass), [TREMOLO](#tremolo), [RINGMOD](#ringmod), [FLANGER](#flanger), [PHASER](#phaser),
+  [EQ3BAND](#eq3band), [REVERB](#reverb), [CHORUS](#chorus)
+- [Summary](#summary)
+
+Diagram legend, used throughout (same as `effect-graph.md`, plus one style for parameters set from JavaScript):
+
+```mermaid
+flowchart LR
+    dsp["DSP node: does the actual audio work"]:::dsp
+    wrap["Wrapper gain: bypass / wet-dry plumbing"]:::wrap
+    csn(["ConstantSourceNode or LFO: always running"]):::csn
+    ar["Node whose parameter is driven at audio rate"]:::ar
+    js["Parameter scheduled directly from JavaScript"]:::js
+    dsp -->|"solid: audio"| wrap
+    csn -.->|"dotted: control signal into a parameter"| ar
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+---
+
+## Every effect, counted
+
+From `effect-graph.md` section 5. Counted from `effectlibrary.ts`. "Driven params" = AudioParams receiving an
+audio-rate signal. Always-running sources = `ConstantSourceNode`s (+ LFO `OscillatorNode`s).
+
+| Effect | Nodes | Always-running sources | Driven params | Real DSP nodes | Cost per instance* |
+|---|---|---|---|---|---|
+| VOLUME | 12 | 4 | 3 (gains) | 1 | 0.06% |
+| PAN | 16 | 4 | 4 (gains) | 5 | 0.11% |
+| COMPRESSOR | 15 | 6 | 2 gains + 2 k-rate | 1 | 0.18% |
+| DISTORTION | 17 | 4 | 4 (gains) | 3 | 0.13% |
+| WAH | 18 | 6 | 4 gains + 1 biquad | 1 | 0.12% |
+| PITCHSHIFT | 18 | 6 | 4 gains + 1 worklet | 1 | 1.25% |
+| FILTER | 21 | 8 | 4 gains + 2 biquad | 1 | 0.14% |
+| DELAY | 22 | 8 | 5 gains + 1 delayTime | 2 | 0.19% |
+| BANDPASS | 24 | 10 | 4 gains + 2 biquad (Q driven twice) | 1 | 0.14% |
+| TREMOLO | 25 | 8 + 1 LFO | 6 gains + 1 osc | 5 | 0.24% |
+| RINGMOD | 25 | 8 + 1 LFO | 6 gains + 1 osc | 5 | 0.24% |
+| FLANGER | 27 | 10 + 1 LFO | 5 gains + 1 delayTime + 1 osc | 4 | 0.30% |
+| PHASER | 34 | 12 + 1 LFO | 5 gains + 4 biquad + 1 osc | 8 | 0.98% |
+| EQ3BAND | 35 | 16 | 4 gains + 6 biquad (3 frequencies, 3 shelf/peak gains) | 3 | 0.23% |
+| REVERB | 57 | 8 | 12 gains + 8 biquad | 37 | 1.30% |
+| CHORUS | 65 | 26 + 1 LFO | 13 gains + 8 delayTime + 1 osc | 18 | 0.59% |
+
+\* Share of the real-time audio budget per instance, Apple Silicon Mac (experiment 2b). Experiment 9 re-measured
+each effect in isolation (`bench/effect-bench.html`, median of 5) and got the same order, except PITCHSHIFT (1.8%)
+edges out REVERB (1.2%) and EQ3BAND measures ~1.8x higher (0.42%).
+
+Patterns:
+- **Plumbing outnumbers DSP in almost every effect.** VOLUME is 1 gain of real work inside 11 nodes of plumbing;
+  experiment 7 measured its cost as ~100% overhead.
+- **CHORUS always builds all 8 voices** (and 8 voice-gain parameters = 16 more sources), even at `CHORUS_NUMVOICES = 1`.
+- **REVERB is mostly real DSP** (37 of 57 nodes), so constant parameters saved only ~28% of its cost (experiment 7).
+
+The sections below use experiment 9's numbers in ms of render time per second of audio for one copy
+(10 ms/s = 1% of one core), since they come with per-node costs that the projections can be built from:
+
+| Node (experiment 9b) | ms/s |
+|---|---|
+| AudioWorkletNode (pitchshifter) | 17.0 |
+| BiquadFilterNode, LFO-driven frequency | 1.98 |
+| DynamicsCompressorNode | 1.97 |
+| BiquadFilterNode, constant audio-rate frequency | 0.77 |
+| BiquadFilterNode, fixed | 0.59 |
+| OscillatorNode | 0.35 |
+| DelayNode, LFO-driven delayTime | 0.30 |
+| DelayNode, fixed | 0.22 |
+| WaveShaperNode | 0.20 |
+| GainNode, LFO-driven gain / ChannelMergerNode | 0.11 |
+| GainNode, fixed | 0.055 |
+| ConstantSourceNode | 0.05 |
+
+## How scripts use each effect
+
+From the `setEffect` call log (`working/seteffect-log-alltime-20261204.txt`, local only, 810,670 calls whose
+effect name could be parsed). These are calls in script source, not effect instances at run time, but they show
+which effects matter and which parameters are actually automated. "Ramps" = calls with an end value (6 or 7
+arguments).
+
+| Effect | Calls | Share | Ramps | Parameters set most |
+|---|---|---|---|---|
+| VOLUME | 645,262 | 79.6% | 75.0% | GAIN (99.7%) |
+| DELAY | 59,276 | 7.3% | 5.3% | DELAY_TIME, DELAY_FEEDBACK, MIX |
+| DISTORTION | 25,027 | 3.1% | 13.4% | DISTO_GAIN, MIX |
+| REVERB | 17,891 | 2.2% | 11.1% | REVERB_TIME, MIX, REVERB_DAMPFREQ |
+| PITCHSHIFT | 13,273 | 1.6% | 23.4% | PITCHSHIFT_SHIFT |
+| PAN | 11,634 | 1.4% | 25.9% | LEFT_RIGHT |
+| CHORUS | 11,112 | 1.4% | 8.2% | MIX, CHORUS_LENGTH, CHORUS_NUMVOICES |
+| FILTER | 10,505 | 1.3% | 71.9% | FILTER_FREQ |
+| BANDPASS | 6,670 | 0.8% | 10.5% | BANDPASS_FREQ, MIX, BANDPASS_RESONANCE |
+| COMPRESSOR | 2,521 | 0.3% | 11.3% | COMPRESSOR_THRESHOLD, COMPRESSOR_RATIO |
+| TREMOLO | 1,626 | 0.2% | 17.8% | TREMOLO_FREQ |
+| EQ3BAND | 1,567 | 0.2% | 11.9% | EQ3BAND_LOWGAIN, EQ3BAND_HIGHGAIN |
+| PHASER | 1,487 | 0.2% | 17.8% | PHASER_RATE |
+| WAH | 1,171 | 0.1% | 32.7% | WAH_POSITION, MIX |
+| FLANGER | 1,039 | 0.1% | 27.2% | FLANGER_LENGTH, FLANGER_FEEDBACK |
+| RINGMOD | 609 | 0.1% | 17.7% | RINGMOD_MODFREQ |
+
+Takeaways: VOLUME is most of what scripts ask for, so its few nodes are multiplied across almost every track.
+Most parameters are set once and never change. FILTER and VOLUME are the only effects automated most of the time.
+BYPASS is rare (under 2,000 calls across all effects).
+
+---
+
+## Shared changes: the wrapper and parameters
+
+Every effect below assumes these. They are stages 2 and 3 of `effect-graph.md` section 7, with one addition:
+BYPASS and MIX folded into a single wet/dry pair.
+
+### Today
+
+Every parameter is `makeParam`: 2 always-running `ConstantSourceNode`s + a gate gain, driving the real AudioParam
+at audio rate. Every effect has the BYPASS crossfade (5 gains + BYPASS parameter = 8 nodes), and every effect
+with MIX adds another crossfade (3 gains + MIX parameter = 6 nodes). Shown here for an effect with MIX:
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    inp["input"]:::wrap --> dsp["effect DSP"]:::ar --> wetL["wetLevel"]:::ar --> byp["bypass (wet)"]:::ar --> out["out"]:::wrap
+    inp --> dryL["dryLevel"]:::ar --> byp
+    inp --> bypDry["bypassDry"]:::ar --> out
+    P(["each DSP parameter<br/>2 sources + gate"]):::csn -.-> dsp
+    MIX(["MIX<br/>2 sources + gate"]):::csn -.-> wetL
+    MIX -.-> inv1["inverter (-1)"]:::wrap -.-> dryL
+    BYP(["BYPASS<br/>2 sources + gate"]):::csn -.-> bypDry
+    BYP -.-> inv2["inverter (-1)"]:::wrap -.-> byp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+**14 nodes and 4 always-running sources before any DSP, plus 3 nodes and 2 sources per DSP parameter.**
+
+Two smaller problems in the same code:
+
+- When every automated parameter is bypassed in the DAW, `updateBypass` connects `input` straight to `out`, but
+  leaves `input` connected to the DSP, so the effect keeps computing a signal nobody hears.
+- `Effect.destroy()` does nothing (except PITCHSHIFT), so nothing is ever stopped (the leak, fix 1).
+
+### After
+
+1. **Plain values for unautomated parameters.** Write `.value` on every target (fan-out = one write per target).
+   No sources, no gate. *Same sound.*
+2. **Direct scheduling for automated parameters.** `buildEffectGraph` already walks each envelope and calls
+   `setValueAtTime` / `linearRampToValueAtTime`; send those calls to the real AudioParam(s) instead of to an
+   automation source. A parameter is then computed per sample only while a ramp is running. *Same sound.*
+3. **One wet/dry pair for both MIX and BYPASS.** With BYPASS = b and MIX = m, today's output is
+   `b·x + (1-b)·(m·fx + (1-m)·x)`, which is `w·fx + (1-w)·x` with **w = (1-b)·m**. So one wet gain (w) and one
+   dry gain (1-w), both scheduled from JavaScript, replace 2 crossfades, 2 inverters and 2 parameters.
+   *Same sound* whenever b and m don't ramp at the same time (then w is a product of a ramp and a constant, still a
+   linear ramp). If both ramp at once, w is quadratic: split the overlap into short linear ramps, or keep
+   today's nodes for that one effect.
+4. **Leave out what is constant.**
+   - w = 1 for the whole play range (no BYPASS, MIX left at 1): no wet or dry gain at all, `input → DSP → out`.
+   - BYPASS = 1 for the whole play range: don't build the DSP, `input → out`.
+   - A DSP parameter at an identity value for the whole play range (VOLUME at 0 dB, an EQ band at 0 dB): leave
+     that node out. Per-effect sections list which values qualify.
+5. **DAW bypass toggles in JavaScript.** Toggling a parameter's bypass cancels its schedule and sets the default
+   (or re-applies the saved envelope from the current time). Bypassing everything disconnects the DSP from
+   `input` too. Simplest version: a bypass click re-plays from the current position, which rebuilds the graph
+   with the new bypass set. *Same sound*, but a toggle is no longer an instant gain flip.
+6. **`destroy()` stops and disconnects everything** (fix 1; needed regardless).
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    inp["input"]:::wrap --> dsp["effect DSP<br/>(params: plain values<br/>or direct schedules)"]:::js --> wet["wet gain<br/>w = (1-BYPASS)·MIX"]:::js --> out["out"]:::wrap
+    inp --> dry["dry gain<br/>1 - w"]:::js --> out
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**4 wrapper nodes (input, wet, dry, out) and 0 always-running sources, or 0-1 wrapper nodes when w is always 1.**
+Experiment 7 measured what steps 1-2 alone save: ~100% of VOLUME's cost and ~28% of REVERB's.
+
+The per-effect "after" diagrams below show the full 4-node wrapper. The node counts in the summary use it too, so
+they are the worst case for effects whose MIX is left at its default of 1.
