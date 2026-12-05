@@ -184,17 +184,17 @@ flowchart LR
         gDef(["default source<br/>offset 1.0 (0 dB)"]):::src
         gAuto(["automation source<br/>offset 0, then value - 1.0<br/>once scheduled"]):::srcJs ==> gGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrapJs
     end
-    gDef -.->|"gain + default (1.0)"| vgain
-    gGate -.->|"gain + gate·(value - 1.0)"| vgain
+    gDef -.->|"gain"| vgain
+    gGate -.->|"gain"| vgain
     subgraph BYPp["BYPASS parameter: 3 nodes"]
         bDef(["default source<br/>offset 0"]):::src
         bAuto(["automation source<br/>offset 0, then b<br/>once scheduled"]):::srcJs ==> bGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrapJs
     end
-    bDef -.->|"gain + default (0)"| vdry
-    bGate -.->|"gain + gate·b"| vdry
+    bDef -.->|"gain"| vdry
+    bGate -.->|"gain"| vdry
     bDef ==> inv["inverter<br/>(x -1)"]:::wrap
     bGate ==> inv
-    inv -.->|"gain + (-gate·b)"| vwet
+    inv -.->|"gain (adds -b to 1)"| vwet
     vin -->|"only when every automated<br/>param is DAW-bypassed"| vout
     style GAINp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     style BYPp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
