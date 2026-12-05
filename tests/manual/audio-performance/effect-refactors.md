@@ -943,3 +943,87 @@ flowchart LR
 ```
 
 **After: 7 nodes, 1 running source (the LFO), ~0.93 ms/s (from 2.9).**
+
+---
+
+## PHASER
+
+**Today: 34 nodes, 12 sources + 1 LFO, 9.3 ms/s, the third most expensive effect. 0.2% of calls; 18% ramps.**
+
+Four allpass biquads in series, with a feedback loop (PHASER_FEEDBACK, dB, default -3 dB ≈ 0.71) through a
+"1-sample" delay that is really 128 samples, as in TREMOLO. One LFO (PHASER_RATE Hz) through a fixed x300 gain
+sweeps all four frequencies by ±300 Hz around a base: PHASER_RANGEMIN for filters 1-2, PHASER_RANGEMAX for 3-4.
+(So the names are misleading: they are two centre frequencies, not the ends of a sweep, and a RANGEMIN under
+300 Hz sweeps below 0 Hz, where the biquad clamps.)
+
+Unlike most effects, PHASER's cost is real DSP: experiment 9 adds it up as 4 LFO-driven biquads (4 x 1.98 =
+7.9 ms/s) plus ~2.3 for everything else, against 9.3 measured. The plumbing is under 15%.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    hin["input"]:::wrap --> ha12["allpass 1-2"]:::ar --> ha34["allpass 3-4"]:::ar
+    ha34 --> hwet["wetLevel"]:::ar --> hbyp["bypass (wet)"]:::ar --> hout["out"]:::wrap
+    hin --> hdry["dryLevel"]:::ar --> hbyp
+    hin --> hbdry["bypassDry"]:::ar --> hout
+    ha34 --> hfb["feedback gain"]:::ar --> hsd["'1-sample' delay<br/>(really 128)"]:::dsp --> ha12
+    hlfo(["LFO oscillator<br/>(always running)"]):::csn --> hlg["LFO depth<br/>(x300)"]:::dsp
+    hlg -.->|"x2 frequency"| ha12
+    hlg -.->|"x2 frequency"| ha34
+    hMIN(["PHASER_RANGEMIN"]):::csn -.->|"x2 frequency"| ha12
+    hMAX(["PHASER_RANGEMAX"]):::csn -.->|"x2 frequency"| ha34
+    hFB(["PHASER_FEEDBACK"]):::csn -.->|"gain"| hfb
+    hRATE(["PHASER_RATE"]):::csn -.->|"frequency"| hlfo
+    hMIX(["MIX"]):::csn -.-> hwet
+    hMIX -.->|"via inverter"| hdry
+    hBYP(["BYPASS"]):::csn -.-> hbdry
+    hBYP -.->|"via inverter"| hbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Base frequencies as plain values** (`frequency.value` = RANGEMIN on filters 1-2, RANGEMAX on 3-4) with the
+   LFO still connected on top, plus direct schedules for feedback and rate. *Same sound.*
+2. **Bake the x300 depth into the oscillator** (`PeriodicWave` with peak 300, see [TREMOLO](#tremolo)). *Same
+   sound* (confirm by render).
+3. **Shared wrapper.** *Same sound.* Steps 1-3 together save only ~0.5 ms/s, because the biquads are the cost.
+4. **k-rate allpass frequencies: the change that matters.** `frequency.automationRate = "k-rate"` on all four
+   makes Chrome compute the coefficients once per 128-sample block instead of every sample: about 0.6-0.77 ms/s
+   per filter instead of 1.98, ~5 ms/s saved per PHASER (more than half). How far the frequency moves in one block:
+   at the default 0.5 Hz rate, at most 2π · 0.5 · 300 · 128/44100 ≈ 2.7 Hz; at the 10 Hz maximum, ~55 Hz. Steps
+   that small against a slowly moving notch should be inaudible at normal rates, but it **may change the sound**
+   at high rates: listen at PHASER_RATE 0.5, 3 and 10 before adopting. Needs a bench run with the LFO connected
+   (experiment 9 measured k-rate only with constant inputs).
+5. Optional: **a phaser worklet** (4 allpasses + feedback in one node, coefficients updated every 16-32
+   samples). Probably cheaper still and could use a true one-sample feedback, but that **changes the sound** (the
+   128-sample feedback is part of today's character) and is more code to own. Only worth it if step 4 isn't
+   enough.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    hin["input"]:::wrap --> ha12["allpass 1-2<br/>base = RANGEMIN<br/>k-rate frequency"]:::ar --> ha34["allpass 3-4<br/>base = RANGEMAX<br/>k-rate frequency"]:::ar
+    ha34 --> hwet["wet gain"]:::js --> hout["out"]:::wrap
+    hin --> hdry["dry gain"]:::js --> hout
+    ha34 --> hfb["feedback gain<br/>(scheduled)"]:::js --> hsd["delay<br/>(128 samples in the cycle)"]:::dsp --> ha12
+    hlfo(["LFO oscillator<br/>peak 300 (PeriodicWave)<br/>frequency scheduled"]):::csn -.->|"x4 frequency (adds)"| ha12
+    hlfo -.-> ha34
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 11 nodes, 1 running source (the LFO), ~8.8 ms/s with steps 1-3 (from 9.3), ~3.5-4 ms/s with k-rate
+filters.**
