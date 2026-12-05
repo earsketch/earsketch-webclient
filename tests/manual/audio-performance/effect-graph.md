@@ -159,7 +159,9 @@ only the middle differs.
 
 #### VOLUME: 12 nodes, 4 always-running sources, 3 audio-rate params
 
-The base wrapper (BYPASS) around a single gain. No MIX.
+The base wrapper (BYPASS) around a single gain. No MIX. Drawn here with every node, so the two parameters are
+opened up: each is a default source, an automation source and a gate (see 3a, "Worked example", for the values).
+The other effects below draw each parameter as one "(3 nodes)" box.
 
 ```mermaid
 ---
@@ -167,11 +169,25 @@ config:
   layout: dagre
 ---
 flowchart LR
-    vin["input"]:::wrap --> vgain["volume gain"]:::dspAr --> vwet["bypass (wet)"]:::wrapAr --> vout["out"]:::wrap
-    vin --> vdry["bypassDry"]:::wrapAr --> vout
-    vGAIN(["GAIN<br/>(3 nodes)"]):::src -.-> vgain
-    vBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> vdry
-    vBYP -.->|"via inverter"| vwet
+    vin["input"]:::wrap --> vgain["volume gain<br/>= 0 + default + gate·auto"]:::dspAr --> vwet["bypass (wet)<br/>= 1 - b"]:::wrapAr --> vout["out"]:::wrap
+    vin --> vdry["bypassDry<br/>= 0 + b"]:::wrapAr --> vout
+    subgraph GAINp["GAIN parameter: 3 nodes"]
+        gDef(["default source<br/>offset 1.0 (0 dB)"]):::src
+        gAuto(["automation source<br/>offset = value - 1.0"]):::src --> gGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrap
+    end
+    gDef -.->|"gain"| vgain
+    gGate -.->|"gain"| vgain
+    subgraph BYPp["BYPASS parameter: 3 nodes"]
+        bDef(["default source<br/>offset 0"]):::src
+        bAuto(["automation source<br/>offset = b"]):::src --> bGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrap
+    end
+    bDef -.->|"gain"| vdry
+    bGate -.->|"gain"| vdry
+    bDef --> inv["inverter<br/>(x -1)"]:::wrap
+    bGate --> inv
+    inv -.->|"gain (adds -b to 1)"| vwet
+    style GAINp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style BYPp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
@@ -745,6 +761,18 @@ flowchart LR
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
+The three nodes ([`makeParam`](../../../src/audio/effectlibrary.ts), lines 23-49):
+
+| # | Node | Variable in the code | Holds |
+|---|---|---|---|
+| 1 | `ConstantSourceNode` | `bypass` (misleading name, see below) | the parameter's **default** value; never changes |
+| 2 | `ConstantSourceNode` | `automation` | **script value minus default**; `setEffect` values and ramps are scheduled here |
+| 3 | `GainNode` | `automationGate` | 1 normally, 0 when the parameter is bypassed in the DAW |
+
+Source 1 and the gate (carrying source 2) are both connected to every target. Before connecting, `makeParam` sets
+each target **AudioParam's** own `.value` to 0. A target that is an **AudioNode** (an inverter gain, say) is just
+fed the signal and keeps its own settings.
+
 One parameter can fan out to several targets. For example, REVERB_DAMPFREQ drives all 8 comb filters.
 
 #### Why two sources
@@ -763,14 +791,43 @@ param = default source + (gate x automation source)
 - **Gate**: the DAW's per-parameter bypass. Gate 1 means default + offset = the script's value. Gate 0 drops the
   automation, so the parameter falls back to its default without rescheduling anything.
 
-Example, `setEffect(1, VOLUME, GAIN, -18)` (GAIN's default is 0 dB):
+#### Worked example: VOLUME's two parameters
 
-| | Value |
+VOLUME has two of these parameters, GAIN and BYPASS, each 3 nodes.
+
+**GAIN**, for `setEffect(1, VOLUME, GAIN, -18)` (GAIN's default is 0 dB). Target: `volume.gain`.
+
+| Node | Value |
 |---|---|
-| default source | 1.0 (0 dB) |
+| default source | `dbToFloat(0)` = 1.0 |
 | automation source | 0.126 - 1.0 = -0.874 (-18 dB is 0.126) |
-| volume gain, gate open | 1.0 + (-0.874) = **0.126** |
-| volume gain, DAW bypass (gate closed) | 1.0 + 0 = **1.0** |
+| gate | 1 |
+| `volume.gain`, gate open | 0 + 1.0 + (-0.874) = **0.126** |
+| `volume.gain`, DAW bypass (gate closed) | 0 + 1.0 + 0 = **1.0** |
+
+**BYPASS**, the same three nodes with different targets (the base wrapper, 3b). Default 0 (not bypassed); call
+the script's value b.
+
+| Node | Value |
+|---|---|
+| default source | 0 |
+| automation source | b - 0 = b |
+| gate | 1 |
+| target 1: `bypassDry.gain` (an AudioParam, so `.value` forced to 0) | 0 + b = **b** |
+| target 2: `inverter` (a GainNode of -1, so not zeroed), which feeds `bypass.gain` | `bypass.gain` keeps its own value 1: 1 + (-b) = **1 - b** |
+
+So BYPASS = 0 gives dry 0 and wet 1 (effect on), and BYPASS = 1 gives dry 1 and wet 0 (effect off). The inverter
+is a 4th node, but it is counted in the wrapper (3b), not in the parameter.
+
+All 12 of VOLUME's nodes:
+
+| Part | Nodes | Count |
+|---|---|---|
+| Base wrapper (3b) | `input`, `out`, `bypass` (wet gain), `bypassDry`, `inverter` | 5 |
+| The effect itself | `volume` gain | 1 |
+| GAIN parameter | default source, automation source, gate | 3 |
+| BYPASS parameter | default source, automation source, gate | 3 |
+| **Total** | 4 of them always-running sources | **12** |
 
 Neither source changes value unless automation is scheduled on it, yet both are started when the graph is built
 and run every sample for as long as the graph exists. Neither is ever stopped, because `destroy()` does nothing.
@@ -789,7 +846,10 @@ BYPASS parameter (from the base class), and every effect with a wet/dry mix also
 | CHORUS | BYPASS, MIX, CHORUS_LENGTH, CHORUS_RATE, CHORUS_MOD, + 8 voice gains | 26 |
 
 The naming is easy to misread. The `bypass` source inside every parameter is just the default value. It is
-unrelated to the effect's BYPASS *parameter* (3b), which is itself built from one of these 3-node parameters.
+unrelated to the effect's BYPASS *parameter* (3b), which is itself built from one of these 3-node parameters, and to
+the wrapper's `bypass` (wet) gain. So the BYPASS parameter contains its own source named `bypass`, which drives the
+gain named `bypass` through the inverter. If this code is touched, renaming the source to something like
+`defaultSource` would remove most of the confusion.
 
 #### Assessment: is two sources per parameter a good design?
 
