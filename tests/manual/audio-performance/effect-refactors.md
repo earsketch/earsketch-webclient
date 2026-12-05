@@ -2050,87 +2050,7 @@ The key observation: **every voice is the same signal.** All eight delays take t
 same delayed signal. n active voices are one voice times n. Today's CHORUS_NUMVOICES is effectively a wet-level
 boost, and 7 of the 8 delay lines (plus 16 sources) are redundant work.
 
-```mermaid
----
-config:
-  layout: dagre
----
-flowchart LR
-    cin["<i>GainNode</i><br/>Input"]:::wrap --> cdl["<i>8 × DelayNode</i><br/>8 Delays<br/>(one per voice)"]:::dspAr
-    cvg --> cwet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> cbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> cout["<i>GainNode</i><br/>Out"]:::wrap
-    cin --> cdry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> cbyp
-    cin --> cbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> cout
-    cdl --> cvg["<i>8 × GainNode</i><br/>8 Voice Gains"]:::dspAr
-    clfo(["<i>OscillatorNode</i><br/>LFO Oscillator<br/>(always running)"]):::srcAr ==> clg["<i>GainNode</i><br/>LFO Depth Gain"]:::dspAr
-    clg -.->|"x8 delayTime.value"| cdl
-    subgraph cLENP["CHORUS_LENGTH Parameter: 3 Nodes"]
-        cLENDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.015 (15 ms)"]):::src
-        cLENAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.015<br/>once scheduled"]):::srcJs ==> cLENGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
-    end
-    cLENDef -.->|"x8 delayTime.value"| cdl
-    cLENGate -.->|"x8 delayTime.value"| cdl
-    subgraph cRATEP["CHORUS_RATE Parameter: 3 Nodes"]
-        cRATEDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.5"]):::src
-        cRATEAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.5<br/>once scheduled"]):::srcJs ==> cRATEGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
-    end
-    cRATEDef -.->|"frequency.value"| clfo
-    cRATEGate -.->|"frequency.value"| clfo
-    subgraph cMODP["CHORUS_MOD Parameter: 3 Nodes"]
-        cMODDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.0007 (0.7 / 1000)"]):::src
-        cMODAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.0007<br/>once scheduled"]):::srcJs ==> cMODGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
-    end
-    cMODDef -.->|"gain.value"| clg
-    cMODGate -.->|"gain.value"| clg
-    subgraph cVOICEP["CHORUS_NUMVOICES: 8 Voice Parameters, 24 Nodes"]
-        cVOICEDef(["<i>8 × ConstantSourceNode</i><br/>Default Sources<br/>Voice 1: offset 1, voices 2-8: 0"]):::src
-        cVOICEAuto(["<i>8 × ConstantSourceNode</i><br/>Automation Sources<br/>Offset 0, then 1 - default<br/>for voices 1..n once scheduled"]):::srcJs ==> cVOICEGate["<i>8 × GainNode</i><br/>Gates<br/>1, or 0 if DAW-bypassed"]:::wrapJs
-    end
-    cVOICEDef -.->|"x8 gain.value"| cvg
-    cVOICEGate -.->|"x8 gain.value"| cvg
-    subgraph cMIXP["MIX Parameter: 3 Nodes"]
-        cMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
-        cMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> cMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
-    end
-    cMIXDef -.->|"gain.value"| cwet
-    cMIXGate -.->|"gain.value"| cwet
-    cMIXDef -.->|"gain.value, via inverter"| cdry
-    cMIXGate -.->|"gain.value, via inverter"| cdry
-    subgraph cBYPP["BYPASS Parameter: 3 Nodes"]
-        cBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
-        cBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> cBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
-    end
-    cBYPDef -.->|"gain.value"| cbdry
-    cBYPGate -.->|"gain.value"| cbdry
-    cBYPDef -.->|"gain.value, via inverter"| cbyp
-    cBYPGate -.->|"gain.value, via inverter"| cbyp
-    sigIn["Signal In"]:::ghost --> cin
-    cout --> sigOut["Signal Out"]:::ghost
-    style cLENP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
-    style cRATEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
-    style cMODP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
-    style cVOICEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
-    style cMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
-    style cBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
-    classDef ghost fill:none,stroke:none,color:#6b7280
-    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
-    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
-    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
-    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
-    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
-    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
-    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
-    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
-    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
-    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
-```
-
-<details>
-<summary>Every node drawn: all 8 voices (65 nodes)</summary>
-
-The two inverters are implied by the "via inverter" edges. All eight delays share the same input and the same
-delay-time signals, which is why their outputs are identical.
+Every node is drawn (65; the two inverters are implied by the "via inverter" edges).
 
 ```mermaid
 ---
@@ -2284,8 +2204,6 @@ flowchart LR
     classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
     classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
-
-</details>
 
 ### Refactor
 
