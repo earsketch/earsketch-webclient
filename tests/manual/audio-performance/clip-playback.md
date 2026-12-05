@@ -17,6 +17,7 @@ Contents:
 - [Measurements](#measurements)
 - [Looping: should every pass get new clip sources?](#looping-should-every-pass-get-new-clip-sources)
 - [A typical script](#a-typical-script)
+- [An extreme script](#an-extreme-script)
 - [Findings](#findings), most promising first
 - [Summary](#summary)
 
@@ -271,6 +272,45 @@ What that means:
 
 ---
 
+## An extreme script
+
+The same 32-measure song looped whole, but with **500-1,000 clips** (10 tracks × 50 or 100), VOLUME on a few
+tracks and REVERB on 1-3. Counts like this come from `makeBeat` drum patterns (each hit is its own clip: a
+16th-note pattern over 32 measures is up to 512 clips on one track), short `fitMedia` loops, and slice-based live
+coding. `loop-bench.html`, `loop=64&passes=2`; raw numbers in `bench/loop-results-extreme-2026-12-05-mac.json`.
+
+| Clip sources, looping the whole song | Today | Lookahead, 3 s window | Lookahead, 1 s window |
+|---|---|---|---|
+| 10 tracks × 50 clips | 36.5 ms/s | 3.5 ms/s | 2.6 ms/s |
+| 10 tracks × 100 clips | 74.4 ms/s | 5.1 ms/s | 3.5 ms/s |
+| Metronome, off | 8.7 ms/s | 0.7 ms/s | 0.6 ms/s |
+| **All clip sources** | **45-83 ms/s** | **4-6 ms/s** | **3-4 ms/s** |
+
+| Effects (experiment 9a) | ms/s |
+|---|---|
+| 3 × VOLUME | 2.4 |
+| 1-3 × REVERB | 11.7-35.1 |
+| **Total** | **14-38 ms/s** |
+
+What that means:
+
+- **Here the clip sources cost more than the effects: 1.2-6x as much, the same as 4-7 extra REVERBs.** Clips plus
+  effects come to ~60-120 ms/s, 6-12% of a core on this Mac. A Chromebook is slower (not yet measured); if it's
+  3-5x slower, that's 20-60% of its budget before anything else runs.
+- **The cost grows with how many clips are waiting, not how many play.** Today ~1.5 passes are waiting at any time
+  in loop mode. Without looping it's 43-78 ms/s at Play, falling to zero by the end of the song.
+- **Re-runs briefly double it.** At a re-run handover the old graph's waiting sources stay until their `stop()`
+  time at the next bar while the new graph's whole set is already waiting.
+- **Lookahead cuts clip-source cost by 90-95%, to 4-6 ms/s.** At this size that's the largest single
+  audio-thread win in this review, more than removing two REVERBs.
+- **Run time also matters at this size.** If the clips are slices or need time-stretching (a sound's tempo doesn't
+  match the script's), each costs ~1 ms per cold run (experiment 5), so 0.5-1 s per run. That's finding 4 and the
+  time-stretch worker branch.
+- Pre-mixing (one looping source per track) would go down to 1.7 ms/s, but needs 226 MB for this song. Still not
+  worth it.
+
+---
+
 ## Findings
 
 Each finding says what the code does, why it costs, what to change, whether the change can alter the sound,
@@ -466,7 +506,7 @@ Ordered for typical scripts first, then heavy ones (see [A typical script](#a-ty
 1. **Finding 2, first step** (skip track 0 clips when the metronome is off, and in export): a few lines, no
    behavior change, and the largest clip cost in a typical script (~9 ms/s, about one REVERB).
 2. **Finding 1** (lookahead, wrapping at the loop end): another 1-13 ms/s for typical scripts in loop mode, and
-   26-138 ms/s for large songs. Do it on top of the loop-graph branch.
+   40-78 ms/s (90-95%) for scripts with 500-1,000 clips, more than their reverbs cost. Do it on top of the loop-graph branch.
 3. **Finding 5** whenever a Chromebook is available: cheap, and it helps any script against occasional spikes.
 4. **Finding 4** for slice-heavy live coding (run time, not playback).
 5. **Finding 3** only if heavy scripts with muted reverbs still drop out after the effect refactors.

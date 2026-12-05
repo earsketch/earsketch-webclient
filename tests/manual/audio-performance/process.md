@@ -673,3 +673,16 @@ Typical EarSketch script per the team: ~10 tracks, 2-20 clips each, mostly VOLUM
 Typical effects (experiment 9a): 8-22 ms/s. So in loop mode clip sources cost about as much as the effects, and
 the muted metronome alone is about one REVERB. Total ~20-45 ms/s (2-4.5% of a core on the Mac): typical scripts
 shouldn't drop out on their own; the metronome skip is the cheapest broad win.
+
+### 12c. Extreme script size (2026-12-05)
+
+Same setup as 12b with 500-1,000 clips (10 tracks × 50 / 100). Raw numbers in
+`bench/loop-results-extreme-2026-12-05-mac.json`.
+
+| Clip sources | Today | Lookahead 3 s | Lookahead 1 s |
+|---|---|---|---|
+| 10 × 50 | 36.5 ms/s | 3.5 | 2.6 |
+| 10 × 100 | 74.4 | 5.1 | 3.5 |
+
+With the metronome (8.7) that's 45-83 ms/s of clip sources against 14-38 ms/s of effects (3 VOLUME, 1-3 REVERB):
+at this size clip sources cost more than the effects, and lookahead removes 90-95% of them.
