@@ -1295,3 +1295,56 @@ flowchart LR
 **After: 6 nodes (8 with CHORUS_MOD automated and the voice gain kept separate), 1 running source (the LFO),
 ~0.9 ms/s (from 7.4), with the same sound.** The biggest per-instance saving in this document: 65 nodes to 6,
 about 88% of the cost.
+
+---
+
+## Summary
+
+"After" counts the same-sound changes only, with the full 4-node wet/dry wrapper where the effect has MIX. Costs
+are ms of render time per second of audio for one copy: "before" is experiment 9, "after" is a projection from
+experiment 9b's node costs.
+
+| Effect | Nodes | Running sources | ms/s (same sound) | Further, with a listening check or a sound change |
+|---|---|---|---|---|
+| VOLUME | 12 → **1** (0 at unity) | 4 → 0 | 0.8 → ~0.06 | |
+| PAN | 16 → 4 | 4 → 0 | 1.1 → ~0.28 | `StereoPannerNode`: 1 node, equal-power, keeps stereo |
+| COMPRESSOR | 15 → 1 | 6 → 0 | 2.4 → ~2.0 | |
+| DISTORTION | 17 → 5 | 4 → 0 | 1.4 → ~0.42 | make DISTO_GAIN the drive, not a MIX alias |
+| WAH | 18 → 5 | 6 → 0 | 1.9 → ~0.8 | k-rate frequency for cheaper sweeps |
+| PITCHSHIFT | 18 → 5 | 6 → 0 | 18.2 → ~17.2, ~0 while silent | SIMD/faster FFT and trig; skip at shift 0; pre-render clips |
+| FILTER | 21 → 5 (1 at MIX 1) | 8 → 0 | 2.1 → ~0.6-0.8 | k-rate frequency/Q for cheaper sweeps |
+| DELAY | 22 → 6 | 8 → 0 | 1.8 → ~0.5 | fix the 1 s `maxDelayTime` clamp (bug) |
+| BANDPASS | 24 → 5 (1 at MIX 1) | 10 → 0 | 2.2 → ~0.6-0.8 | k-rate; make WIDTH widen the band |
+| TREMOLO | 25 → 8 | 8 + LFO → LFO | 2.5 → ~0.95 | drop the feedback loop: 6 nodes, ~0.65 |
+| RINGMOD | 25 → 6 (8 with feedback) | 8 + LFO → LFO | 2.6 → ~0.7 | true ring modulation |
+| FLANGER | 27 → 7 | 10 + LFO → LFO | 2.9 → ~0.93 | lengths under 2.9 ms |
+| PHASER | 34 → 11 | 12 + LFO → LFO | 9.3 → ~8.8 | **k-rate allpasses: ~3.5-4** |
+| EQ3BAND | 35 → 1-3 (+4 with MIX) | 16 → 0 | 4.2 → ~0.6-2.0 | k-rate for sweeps |
+| REVERB | 57 → 1-5 (worklet) | 8 → 0 | 11.7 → ~6.5; shared bus ~0.4 per track | real stereo spread, more diffusion |
+| CHORUS | 65 → **6** | 26 + LFO → LFO | 7.4 → **~0.9** | a real multi-voice chorus |
+
+### Suggested order
+
+By how much each saves in real projects (usage x saving), and how risky it is:
+
+1. **Shared wrapper and parameters** (plain values, direct schedules, one wet/dry pair, `destroy()`). One change
+   in `Effect`/`MixableEffect`/`makeParam` and `buildEffectGraph`, and every effect gets most of its saving.
+   VOLUME alone is 80% of `setEffect` calls.
+2. **VOLUME as a single gain**, then **DELAY** (7% of calls): small changes on the most common effects.
+3. **CHORUS to one delay line**: same sound, 88% cheaper, self-contained.
+4. **REVERB worklet and shared bus**: already built and measured on `audio-perf-fix-reverb-worklet-bus`.
+5. **DISTORTION curve folding, EQ3BAND band skipping, RINGMOD feedback skipping**: small, exact, local.
+6. **PITCHSHIFT idle skip and k-rate `shift`**: exact; then profile the WASM before a faster build.
+7. **PHASER k-rate allpasses**, and k-rate sweeps for FILTER/WAH/BANDPASS/EQ3BAND: big for PHASER, but each
+   needs a listening check.
+8. The sound-changing options last, each as its own team decision.
+
+### How to verify "same sound"
+
+Extend the approach of `reverb.spec.js` on `audio-perf-fix-reverb-worklet-bus` (Vitest browser mode,
+`tests/vitest/scripts/`): for each effect, render the current class and the refactored one from the same input in
+an `OfflineAudioContext`, with (a) defaults, (b) every parameter set once, (c) step and ramp automation on each
+parameter, and (d) BYPASS and MIX stepping. Compare the difference energy against the reference: changes marked
+*same sound* should land at float-rounding level (well below -90 dB), except the PeriodicWave LFOs and the
+DISTORTION curve, which should still be far below audibility (< -60 dB). Then re-run `bench/effect-bench.html`
+to replace this document's projected costs with measured ones.
