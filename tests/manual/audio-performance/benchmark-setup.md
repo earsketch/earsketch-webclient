@@ -13,6 +13,8 @@ Contents:
   - [D. DAW rendering during playback](#d-daw-rendering-during-playback)
   - [E. What interrupts the audio](#e-what-interrupts-the-audio)
   - [Reference scripts](#reference-scripts)
+- [How: three tiers](#how-three-tiers)
+- [The report](#the-report)
 - [What to observe](#what-to-observe) (full brainstorm)
 - [Open questions for the design](#open-questions-for-the-design)
 
@@ -101,6 +103,99 @@ The output of this section is a table per device: which main-thread activities c
 They have to be deterministic: `selectRandomFile` uses JS `Math.random()` and ignores Python's `seed()`, so
 `stress.py` and `slice_stress.py` need fixed sound choices first.
 
+## How: three tiers
+
+Offline runs measure **how much work** something is; real-time runs in a browser measure **whether it fits and
+whether it glitches**. Some measurements need one, some the other.
+
+| Tier | Where it runs | Measures | When |
+|---|---|---|---|
+| **1. Offline** | Vitest browser mode (headless Chromium, as `tests/vitest/scripts/` already does), through the real `runner.ts`; `vitest bench` in Node for pure functions | A. execution time; B. per-step `postRun` time; C. render cost of each song with an `OfflineAudioContext` through `playTrack` (looping emulated with `suspend()`, as `bench/loop-bench.html` does); sound correctness against reference renders; micro-benchmarks (`checkOverlap`, waveform RMS, tempo map) | every PR, in CI |
+| **2. Real app, real browser** | Headed Playwright against a production build (`bench/vite.measure.config.ts`), harnesses like `scripts/daw-scenarios.js` | C. real-time dropouts (`playbackStats`) and headroom; D. DAW rendering during playback, alone and with hover, scroll and typing; E. dropouts and gaps around Play, seek, re-run and loop points, with and without main-thread load | before/after a change, on a dev machine |
+| **3. Target devices** | A benchmark mode inside the app (a route or a Debug panel button) that runs the reference scripts and scenarios from the page and exports JSON; no Playwright needed | A-C and E on Chromebooks and other browsers; D only partly (interactions are simulated in the page) | on devices, periodically |
+
+Why each tier:
+
+- **Tier 1 is deterministic enough for CI** because nothing waits on real time or a display. CI machines are
+  small and noisy, so each job also runs `main` as a baseline, uses the median of several runs, and flags only
+  large changes (e.g. > 15%).
+- **Tier 2 is headed** because a headless browser composites and rasterizes differently (canvases, GPU) and may not
+  use a real audio output, both of which matter for D and E.
+- **Tier 3 exists because Chromebooks are the main target and hard to script remotely** (remote debugging needs
+  developer mode). `playbackStats` is Chrome-only; elsewhere, detect gaps by recording the output
+  (`MediaStreamDestination`).
+
+Shared by all tiers:
+
+- **The reference scripts**, made deterministic first.
+- **Timing marks in the app**: `performance.mark`/`measure` at each stage (execute, each `postRun` step,
+  `setDAWData`, graph build in `player.play`). Always on and cheap; nothing that adds frames or work (the Debug
+  panel's frame counter inflated paint numbers in experiment 13).
+- **One results format**: commit, build, device, browser, script, scenario, metrics.
+- **One script that turns results into the report** below.
+
+Build order: (1) timing marks and deterministic reference scripts; (2) tier 1, which catches regressions from then
+on; (3) tier 2, mostly today's harnesses; (4) tier 3, once a Chromebook is available.
+
+---
+
+## The report
+
+One page per benchmark run, readable in a minute, with links to the raw data. A run compares a branch with a
+baseline (`main`) on one device and browser.
+
+### 1. Header
+
+Branch and commit vs. baseline commit, build (production, minified or not), device (model, cores, RAM), browser
+and version, date, number of repetitions.
+
+### 2. Verdict
+
+A short list, worst first: metrics over budget, regressions beyond the noise band, correctness failures. "No
+changes" is a valid verdict.
+
+### 3. Headline table: one row per reference script
+
+| Script | Run → playable | Audio render cost | Dropouts while playing | DAW busy while playing | Longest freeze while playing | Correct |
+|---|---|---|---|---|---|---|
+| typical | execute + `postRun` + first DAW render (s) | ms per second of audio | % of time | % | ms | ✓ / ✗ |
+| heavy | | | | | | |
+| visual_load | | | | | | |
+| slice live coding | | | | | | |
+
+Each cell shows the value and the change from baseline (e.g. `25% (−41)`), colored only when it's beyond the noise
+band or over budget.
+
+### 4. Interruptions (tiers 2 and 3)
+
+One small matrix per device: main-thread activity down the side (Play, seek, re-run, DAW hover/scroll during
+playback, a 1 s blocked main thread), audio-thread load across the top (light / ~50% / ~70%), cells = dropouts or
+gaps. Empty means clean.
+
+### 5. Breakdown, only where something moved
+
+For a metric that changed or is over budget: where the time went (execution vs. each `postRun` step; `Clip` vs.
+`t()` vs. React vs. paint; clip sources vs. each effect), so the reader knows which part of the code to look at.
+
+### 6. Links
+
+Raw JSON, traces and CPU profiles, the exact build and scripts used.
+
+### Budgets
+
+The report needs targets to turn numbers into pass/fail. To be agreed with the team, set on the slowest supported
+device (a Chromebook), for example:
+
+| Metric | Typical song | Heavy song |
+|---|---|---|
+| Run → playable | < 1 s | < 3 s |
+| Dropouts while playing | 0 | 0 |
+| DAW busy while playing | < 25% | < 50% |
+| Longest freeze while playing | < 100 ms | < 200 ms |
+| Longest freeze on any DAW interaction | < 200 ms | < 500 ms |
+
+`visual_load` gets no budget beyond "doesn't crash and stays responsive enough to edit and stop".
+
 ---
 
 ## What to observe
@@ -162,12 +257,12 @@ The original brainstorm. The focus above takes the core items (1-9, 11, 17 as a 
 
 ## Open questions for the design
 
-- **What is it for?** A one-off ranking (as in experiments 9-14), a regression check in CI, or both. CI suits
-  offline, deterministic measurements (offline render time, component time in a fixed build). Real-time dropouts
-  need real hardware.
+- **What is it for?** Both: tier 1 checks for regressions in CI; tiers 2 and 3 rank changes and measure real-time
+  behavior on real hardware (see [How](#how-three-tiers)).
 - **Which baseline?** `main`, or a fixed release, so results from different branches can be compared.
 - **Which reference scripts?** A small fixed set, for example: `typical_song.py`, `heavy_song.py`,
   `visual_load.py`, one live-coding slice script, and one effect-heavy script. They need to be deterministic;
   `selectRandomFile` currently ignores Python's `seed()` (it uses JS `Math.random()`).
-- **Where do results go?** One JSON file per run (as in `bench/*-results-*.json`), plus a comparison table or a
-  dashboard over time.
+- **Where do results go?** One JSON file per run (as in `bench/*-results-*.json`), the [report](#the-report) per run,
+  and possibly a dashboard over time.
+- **Budgets.** The example budgets in the report section need team agreement and a Chromebook measurement.
