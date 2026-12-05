@@ -1,5 +1,5 @@
 // Measurement build: production React, not minified (component names stay in profiles), local API on :8080,
-// served from the scratchpad on :8893, Debug panel stubbed out (main has no Debug panel).
+// served on :8893 with `vite preview`, Debug panel stubbed out (main has no Debug panel). Usage in daw-measurements.md.
 import base from "../../../../vite.config"
 
 const S = process.env.MEASURE_DIR ?? "/tmp/es-measure"  // DebugStub.tsx and build output live here

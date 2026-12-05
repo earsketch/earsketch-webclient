@@ -454,6 +454,11 @@ const drawWaveform = (element: HTMLElement, waveform: number[], width: number, h
     ctx.closePath()
 }
 
+// Clips narrower than this get no waveform canvas: the waveform (30 bins per measure) can't be seen, and every
+// canvas costs paint time and a GPU context. With tens of thousands of canvases, Chrome keeps evicting and
+// restoring their contexts, which keeps the page busy even when idle.
+const MIN_WAVEFORM_WIDTH = 8
+
 const Clip = ({ color, clip, familyRange, familyIndex, familySize, familyHasLoopChildren }: { color: daw.Color, clip: types.Clip, familyRange?: { start: number, end: number }, familyIndex: number, familySize: number, familyHasLoopChildren: boolean }) => {
     const xScale = useSelector(daw.selectXScale)
     const trackHeight = useSelector(daw.selectTrackHeight)
@@ -499,12 +504,14 @@ const Clip = ({ color, clip, familyRange, familyIndex, familySize, familyHasLoop
     const clipAriaLabel = t("ariaDescriptors:daw.clipDescriptionTab", { track: clip.track, start: clip.measure.toFixed(2), end: singleClipEnd.toFixed(2), type: clipTypeForTab, filekey: clip.filekey })
     const familyAriaLabel = t("ariaDescriptors:daw.clipDescription", { track: clip.track, start: playStart.toFixed(2), end: playEnd.toFixed(2), type: clipType, filekey: clip.filekey, callStack: sourceLineDesc })
 
+    const showWaveform = width >= MIN_WAVEFORM_WIDTH
+
     useEffect(() => {
-        if (element.current && WaveformCache.checkIfExists(clip)) {
+        if (showWaveform && element.current && WaveformCache.checkIfExists(clip)) {
             const waveform = WaveformCache.get(clip)
             drawWaveform(element.current, waveform, width, trackHeight)
         }
-    }, [clip, xScale, trackHeight])
+    }, [clip, xScale, trackHeight, showWaveform])
 
     return <button
         ref={element}
@@ -568,7 +575,7 @@ const Clip = ({ color, clip, familyRange, familyIndex, familySize, familyHasLoop
     >
         <div className="clipWrapper">
             <div style={{ width: width + "px" }} className="clipName prevent-selection">{clip.filekey}</div>
-            <canvas></canvas>
+            {showWaveform && <canvas></canvas>}
         </div>
     </button>
 }
