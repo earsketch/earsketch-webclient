@@ -809,3 +809,68 @@ flowchart LR
 
 **After: 8 nodes (9 if TREMOLO_AMOUNT is automated), 1 running source (the LFO), ~0.95 ms/s (from 2.5); 6 nodes
 and ~0.65 ms/s without the feedback loop.**
+
+---
+
+## RINGMOD
+
+**Today: 25 nodes, 8 sources + 1 LFO, 2.6 ms/s. 0.1% of calls (the least used); 18% ramps.**
+
+TREMOLO's shape with the depth fixed at 1 (`ringGain`, x1) and the feedback as the parameter (RINGMOD_FEEDBACK,
+0-100%, default **0**). `inputGain` keeps its base gain of 1, so its gain is 1 + sin(...), swinging 0-2: that is
+100% amplitude modulation, not a true ring modulator (which multiplies by the sine alone, base 0). At the default
+feedback the loop is built and runs but adds exactly nothing.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    gin["input"]:::wrap --> gig["inputGain"]:::ar
+    gig --> gwet["wetLevel"]:::ar --> gbyp["bypass (wet)"]:::ar --> gout["out"]:::wrap
+    gin --> gdry["dryLevel"]:::ar --> gbyp
+    gin --> gbdry["bypassDry"]:::ar --> gout
+    gig --> gfb["feedback gain"]:::ar --> gsd["'1-sample' delay<br/>(really 128)"]:::dsp --> gig
+    glfo(["LFO oscillator<br/>(always running)"]):::csn --> grg["ringGain<br/>(x1)"]:::dsp
+    grg -.->|"gain"| gig
+    gMOD(["RINGMOD_MODFREQ"]):::csn -.->|"frequency"| glfo
+    gFB(["RINGMOD_FEEDBACK"]):::csn -.->|"gain"| gfb
+    gMIX(["MIX"]):::csn -.-> gwet
+    gMIX -.->|"via inverter"| gdry
+    gBYP(["BYPASS"]):::csn -.-> gbdry
+    gBYP -.->|"via inverter"| gbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Remove `ringGain`**: a gain of exactly 1. Connect the LFO straight to `inputGain.gain`. *Same sound.*
+2. **Direct schedules** on `lfo.frequency` and the feedback gain. *Same sound.*
+3. **Leave out the feedback loop when RINGMOD_FEEDBACK is 0** for the whole play range (the default and the usual
+   case: under 1 in 10 RINGMOD calls touch anything but MODFREQ). A gain of 0 contributes exactly 0. *Same sound.*
+4. **Shared wrapper.** *Same sound.*
+5. Optional, **changes the sound**: make it a real ring modulator by setting `inputGain`'s base gain to 0.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    gin["input"]:::wrap --> gig["inputGain<br/>(base 1)"]:::ar
+    gig --> gwet["wet gain"]:::js --> gout["out"]:::wrap
+    gin --> gdry["dry gain"]:::js --> gout
+    gig -.->|"only if FEEDBACK > 0"| gfb["feedback gain<br/>(scheduled)"]:::js -.-> gsd["delay"]:::dsp -.-> gig
+    glfo(["LFO oscillator<br/>frequency scheduled"]):::csn -.->|"gain"| gig
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 6 nodes (8 with feedback), 1 running source (the LFO), ~0.7 ms/s (from 2.6; ~1.0 with feedback).**
