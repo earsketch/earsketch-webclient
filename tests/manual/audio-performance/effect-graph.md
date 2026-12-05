@@ -63,8 +63,10 @@ flowchart LR
 - Red wins over green: a node with a plain base value plus an LFO connected on top (a chorus or flanger delay,
   a phaser allpass) has a red border.
 - Every box reads top to bottom: its Web Audio type (italic), its name, then any notes. One box is one node unless
-  its type lists several: an orange box typed `2 × ConstantSourceNode + GainNode` is one `makeParam` parameter
-  (2 sources + a gate gain), and types like `8 × DelayNode` or `37 nodes` stand for that many.
+  its type lists several (`8 × DelayNode`, `37 nodes`).
+- Each `makeParam` parameter is a dashed group of its 3 nodes: a default source and an automation source
+  (`ConstantSourceNode`s) and a gate (`GainNode`). The default source and the gate both connect to every target,
+  and the target adds them up (see `effect-graph.md` section 3a).
 - "Signal In" and "Signal Out" (no box) mark where audio enters and leaves an effect.
 - Dotted edge labels name the AudioParam the signal goes into (`gain.value`, `frequency.value`, ...). The signal
   is added to that param's own `.value`; it doesn't replace it.
@@ -147,9 +149,9 @@ until the leak is fixed every replaced copy stays connected to the master volume
 
 All 16 effects, opened up, in the same order as the table in section 5. Each red-bordered Effect box in section 1 is an
 effect like these, and a track chains its effects in the order they were first set on it. Solid edges carry audio.
-Dotted edges are control signals: each orange box typed `2 × ConstantSourceNode + GainNode` is one parameter (2
-always-running sources + a gate, see 3a), and it drives its target parameters **at audio rate**, every sample; an
-orange LFO box is one `OscillatorNode`. Red-bordered nodes have at least one such parameter. "via inverter" means the signal passes through a gain of -1 first, so each wet/dry pair always sums
+Dotted edges are control signals: each dashed group is one parameter (2 always-running sources + a gate, see
+3a), and it drives its target parameters **at audio rate**, every sample; an orange LFO box is one
+`OscillatorNode`. Red-bordered nodes have at least one such parameter. "via inverter" means the signal passes through a gain of -1 first, so each wet/dry pair always sums
 to 1. Every effect except VOLUME, PAN and COMPRESSOR shares the same wet/dry (MIX) and bypass (BYPASS) wrapper;
 only the middle differs.
 
@@ -172,9 +174,9 @@ only the middle differs.
 
 #### VOLUME: 12 nodes, 4 always-running sources, 3 audio-rate params
 
-The base wrapper (BYPASS) around a single gain. No MIX. Drawn here with every node, so the two parameters are
-opened up: each is a default source, an automation source and a gate (see 3a, "Worked example", for the values).
-The other effects below draw each parameter as one orange box typed `2 × ConstantSourceNode + GainNode`.
+The base wrapper (BYPASS) around a single gain. No MIX. Each of its two parameters is a default source, an
+automation source and a gate (see 3a, "Worked example", for the values); every effect below draws its parameters
+the same way.
 
 ```mermaid
 ---
@@ -234,12 +236,26 @@ flowchart LR
     pin --> pR["<i>GainNode</i><br/>Pan Right Gain"]:::dspAr --> pm
     pm --> pbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> pout["<i>GainNode</i><br/>Out"]:::wrap
     pin --> pbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> pout
-    pBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| pbdry
-    pBYP -.->|"gain.value, via inverter"| pbyp
-    pLR(["<i>2 × ConstantSourceNode + GainNode</i><br/>LEFT_RIGHT"]):::src ==> ppl["<i>GainNode</i><br/>Pre Pan Left<br/>(x -0.5)"]:::wrap -.->|"gain.value"| pL
-    pLR ==> ppr["<i>GainNode</i><br/>Pre Pan Right<br/>(x 0.5)"]:::wrap -.->|"gain.value"| pR
+    subgraph pBYPP["BYPASS Parameter: 3 Nodes"]
+        pBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        pBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> pBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    pBYPDef -.->|"gain.value"| pbdry
+    pBYPGate -.->|"gain.value"| pbdry
+    pBYPDef -.->|"gain.value, via inverter"| pbyp
+    pBYPGate -.->|"gain.value, via inverter"| pbyp
+    subgraph pLRP["LEFT_RIGHT Parameter: 3 Nodes"]
+        pLRDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        pLRAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> pLRGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    pLRDef ==> ppl["<i>GainNode</i><br/>Pre Pan Left<br/>(x -0.5)"]:::wrap -.->|"gain.value"| pL
+    pLRGate ==> ppl
+    pLRDef ==> ppr["<i>GainNode</i><br/>Pre Pan Right<br/>(x 0.5)"]:::wrap -.->|"gain.value"| pR
+    pLRGate ==> ppr
     sigIn["Signal In"]:::ghost --> pin
     pout --> sigOut["Signal Out"]:::ghost
+    style pBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style pLRP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -270,12 +286,31 @@ flowchart LR
     cin["<i>GainNode</i><br/>Input"]:::wrap --> ccomp["<i>DynamicsCompressorNode</i><br/>Compressor"]:::dspAr
     ccomp --> cbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> cout["<i>GainNode</i><br/>Out"]:::wrap
     cin --> cbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> cout
-    cBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| cbdry
-    cBYP -.->|"gain.value, via inverter"| cbyp
-    cTHR(["<i>2 × ConstantSourceNode + GainNode</i><br/>COMPRESSOR_THRESHOLD"]):::src -.->|"threshold.value"| ccomp
-    cRAT(["<i>2 × ConstantSourceNode + GainNode</i><br/>COMPRESSOR_RATIO"]):::src -.->|"ratio.value"| ccomp
+    subgraph cBYPP["BYPASS Parameter: 3 Nodes"]
+        cBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        cBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> cBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    cBYPDef -.->|"gain.value"| cbdry
+    cBYPGate -.->|"gain.value"| cbdry
+    cBYPDef -.->|"gain.value, via inverter"| cbyp
+    cBYPGate -.->|"gain.value, via inverter"| cbyp
+    subgraph cTHRP["COMPRESSOR_THRESHOLD Parameter: 3 Nodes"]
+        cTHRDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset -18"]):::src
+        cTHRAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - -18<br/>once scheduled"]):::srcJs ==> cTHRGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    cTHRDef -.->|"threshold.value"| ccomp
+    cTHRGate -.->|"threshold.value"| ccomp
+    subgraph cRATP["COMPRESSOR_RATIO Parameter: 3 Nodes"]
+        cRATDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 10"]):::src
+        cRATAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 10<br/>once scheduled"]):::srcJs ==> cRATGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    cRATDef -.->|"ratio.value"| ccomp
+    cRATGate -.->|"ratio.value"| ccomp
     sigIn["Signal In"]:::ghost --> cin
     cout --> sigOut["Signal Out"]:::ghost
+    style cBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style cTHRP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style cRATP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -306,12 +341,26 @@ flowchart LR
     xpost --> xwet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> xbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> xout["<i>GainNode</i><br/>Out"]:::wrap
     xin --> xdry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> xbyp
     xin --> xbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> xout
-    xMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX<br/>(= DISTO_GAIN)"]):::src -.->|"gain.value"| xwet
-    xMIX -.->|"gain.value, via inverter"| xdry
-    xBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| xbdry
-    xBYP -.->|"gain.value, via inverter"| xbyp
+    subgraph xMIXP["MIX Parameter (= DISTO_GAIN): 3 Nodes"]
+        xMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.5"]):::src
+        xMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.5<br/>once scheduled"]):::srcJs ==> xMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    xMIXDef -.->|"gain.value"| xwet
+    xMIXGate -.->|"gain.value"| xwet
+    xMIXDef -.->|"gain.value, via inverter"| xdry
+    xMIXGate -.->|"gain.value, via inverter"| xdry
+    subgraph xBYPP["BYPASS Parameter: 3 Nodes"]
+        xBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        xBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> xBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    xBYPDef -.->|"gain.value"| xbdry
+    xBYPGate -.->|"gain.value"| xbdry
+    xBYPDef -.->|"gain.value, via inverter"| xbyp
+    xBYPGate -.->|"gain.value, via inverter"| xbyp
     sigIn["Signal In"]:::ghost --> xin
     xout --> sigOut["Signal Out"]:::ghost
+    style xMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style xBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -342,13 +391,33 @@ flowchart LR
     wbq --> wwet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> wbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> wout["<i>GainNode</i><br/>Out"]:::wrap
     win --> wdry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> wbyp
     win --> wbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> wout
-    wPOS(["<i>2 × ConstantSourceNode + GainNode</i><br/>WAH_POSITION"]):::src -.->|"frequency.value"| wbq
-    wMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| wwet
-    wMIX -.->|"gain.value, via inverter"| wdry
-    wBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| wbdry
-    wBYP -.->|"gain.value, via inverter"| wbyp
+    subgraph wPOSP["WAH_POSITION Parameter: 3 Nodes"]
+        wPOSDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 350 (position 0)"]):::src
+        wPOSAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 350<br/>once scheduled"]):::srcJs ==> wPOSGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    wPOSDef -.->|"frequency.value"| wbq
+    wPOSGate -.->|"frequency.value"| wbq
+    subgraph wMIXP["MIX Parameter: 3 Nodes"]
+        wMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        wMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> wMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    wMIXDef -.->|"gain.value"| wwet
+    wMIXGate -.->|"gain.value"| wwet
+    wMIXDef -.->|"gain.value, via inverter"| wdry
+    wMIXGate -.->|"gain.value, via inverter"| wdry
+    subgraph wBYPP["BYPASS Parameter: 3 Nodes"]
+        wBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        wBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> wBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    wBYPDef -.->|"gain.value"| wbdry
+    wBYPGate -.->|"gain.value"| wbdry
+    wBYPDef -.->|"gain.value, via inverter"| wbyp
+    wBYPGate -.->|"gain.value, via inverter"| wbyp
     sigIn["Signal In"]:::ghost --> win
     wout --> sigOut["Signal Out"]:::ghost
+    style wPOSP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style wMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style wBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -379,13 +448,33 @@ flowchart LR
     sws --> swet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> sbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> sout["<i>GainNode</i><br/>Out"]:::wrap
     sin --> sdry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> sbyp
     sin --> sbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> sout
-    sSH(["<i>2 × ConstantSourceNode + GainNode</i><br/>PITCHSHIFT_SHIFT"]):::src -.->|"shift.value"| sws
-    sMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| swet
-    sMIX -.->|"gain.value, via inverter"| sdry
-    sBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| sbdry
-    sBYP -.->|"gain.value, via inverter"| sbyp
+    subgraph sSHP["PITCHSHIFT_SHIFT Parameter: 3 Nodes"]
+        sSHDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        sSHAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> sSHGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    sSHDef -.->|"shift.value"| sws
+    sSHGate -.->|"shift.value"| sws
+    subgraph sMIXP["MIX Parameter: 3 Nodes"]
+        sMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        sMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> sMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    sMIXDef -.->|"gain.value"| swet
+    sMIXGate -.->|"gain.value"| swet
+    sMIXDef -.->|"gain.value, via inverter"| sdry
+    sMIXGate -.->|"gain.value, via inverter"| sdry
+    subgraph sBYPP["BYPASS Parameter: 3 Nodes"]
+        sBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        sBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> sBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    sBYPDef -.->|"gain.value"| sbdry
+    sBYPGate -.->|"gain.value"| sbdry
+    sBYPDef -.->|"gain.value, via inverter"| sbyp
+    sBYPGate -.->|"gain.value, via inverter"| sbyp
     sigIn["Signal In"]:::ghost --> sin
     sout --> sigOut["Signal Out"]:::ghost
+    style sSHP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style sMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style sBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -416,14 +505,40 @@ flowchart LR
     fbq --> fwet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> fbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> fout["<i>GainNode</i><br/>Out"]:::wrap
     fin --> fdry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> fbyp
     fin --> fbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> fout
-    fFREQ(["<i>2 × ConstantSourceNode + GainNode</i><br/>FILTER_FREQ"]):::src -.->|"frequency.value"| fbq
-    fRES(["<i>2 × ConstantSourceNode + GainNode</i><br/>FILTER_RESONANCE"]):::src -.->|"Q.value"| fbq
-    fMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| fwet
-    fMIX -.->|"gain.value, via inverter"| fdry
-    fBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| fbdry
-    fBYP -.->|"gain.value, via inverter"| fbyp
+    subgraph fFREQP["FILTER_FREQ Parameter: 3 Nodes"]
+        fFREQDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1000"]):::src
+        fFREQAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1000<br/>once scheduled"]):::srcJs ==> fFREQGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    fFREQDef -.->|"frequency.value"| fbq
+    fFREQGate -.->|"frequency.value"| fbq
+    subgraph fRESP["FILTER_RESONANCE Parameter: 3 Nodes"]
+        fRESDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 4.2 (0.8 scaled to Q)"]):::src
+        fRESAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 4.2<br/>once scheduled"]):::srcJs ==> fRESGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    fRESDef -.->|"Q.value"| fbq
+    fRESGate -.->|"Q.value"| fbq
+    subgraph fMIXP["MIX Parameter: 3 Nodes"]
+        fMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        fMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> fMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    fMIXDef -.->|"gain.value"| fwet
+    fMIXGate -.->|"gain.value"| fwet
+    fMIXDef -.->|"gain.value, via inverter"| fdry
+    fMIXGate -.->|"gain.value, via inverter"| fdry
+    subgraph fBYPP["BYPASS Parameter: 3 Nodes"]
+        fBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        fBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> fBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    fBYPDef -.->|"gain.value"| fbdry
+    fBYPGate -.->|"gain.value"| fbdry
+    fBYPDef -.->|"gain.value, via inverter"| fbyp
+    fBYPGate -.->|"gain.value, via inverter"| fbyp
     sigIn["Signal In"]:::ghost --> fin
     fout --> sigOut["Signal Out"]:::ghost
+    style fFREQP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style fRESP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style fMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style fBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -455,14 +570,40 @@ flowchart LR
     din --> ddry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> dbyp
     din --> dbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> dout
     ddl --> dfb["<i>GainNode</i><br/>Feedback Gain"]:::dspAr --> ddl
-    dTIME(["<i>2 × ConstantSourceNode + GainNode</i><br/>DELAY_TIME"]):::src -.->|"delayTime.value"| ddl
-    dFB(["<i>2 × ConstantSourceNode + GainNode</i><br/>DELAY_FEEDBACK"]):::src -.->|"gain.value"| dfb
-    dMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| dwet
-    dMIX -.->|"gain.value, via inverter"| ddry
-    dBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| dbdry
-    dBYP -.->|"gain.value, via inverter"| dbyp
+    subgraph dTIMEP["DELAY_TIME Parameter: 3 Nodes"]
+        dTIMEDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.3 (300 ms)"]):::src
+        dTIMEAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.3<br/>once scheduled"]):::srcJs ==> dTIMEGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    dTIMEDef -.->|"delayTime.value"| ddl
+    dTIMEGate -.->|"delayTime.value"| ddl
+    subgraph dFBP["DELAY_FEEDBACK Parameter: 3 Nodes"]
+        dFBDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.562 (-5 dB)"]):::src
+        dFBAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.562<br/>once scheduled"]):::srcJs ==> dFBGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    dFBDef -.->|"gain.value"| dfb
+    dFBGate -.->|"gain.value"| dfb
+    subgraph dMIXP["MIX Parameter: 3 Nodes"]
+        dMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.5"]):::src
+        dMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.5<br/>once scheduled"]):::srcJs ==> dMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    dMIXDef -.->|"gain.value"| dwet
+    dMIXGate -.->|"gain.value"| dwet
+    dMIXDef -.->|"gain.value, via inverter"| ddry
+    dMIXGate -.->|"gain.value, via inverter"| ddry
+    subgraph dBYPP["BYPASS Parameter: 3 Nodes"]
+        dBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        dBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> dBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    dBYPDef -.->|"gain.value"| dbdry
+    dBYPGate -.->|"gain.value"| dbdry
+    dBYPDef -.->|"gain.value, via inverter"| dbyp
+    dBYPGate -.->|"gain.value, via inverter"| dbyp
     sigIn["Signal In"]:::ghost --> din
     dout --> sigOut["Signal Out"]:::ghost
+    style dTIMEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style dFBP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style dMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style dBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -493,15 +634,47 @@ flowchart LR
     bbq --> bwet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> bbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> bout["<i>GainNode</i><br/>Out"]:::wrap
     bin --> bdry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> bbyp
     bin --> bbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> bout
-    bFREQ(["<i>2 × ConstantSourceNode + GainNode</i><br/>BANDPASS_FREQ"]):::src -.->|"frequency.value"| bbq
-    bWID(["<i>2 × ConstantSourceNode + GainNode</i><br/>BANDPASS_WIDTH"]):::src -.->|"Q.value"| bbq
-    bRES(["<i>2 × ConstantSourceNode + GainNode</i><br/>BANDPASS_RESONANCE"]):::src -.->|"Q.value (adds)"| bbq
-    bMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| bwet
-    bMIX -.->|"gain.value, via inverter"| bdry
-    bBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| bbdry
-    bBYP -.->|"gain.value, via inverter"| bbyp
+    subgraph bFREQP["BANDPASS_FREQ Parameter: 3 Nodes"]
+        bFREQDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 800"]):::src
+        bFREQAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 800<br/>once scheduled"]):::srcJs ==> bFREQGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    bFREQDef -.->|"frequency.value"| bbq
+    bFREQGate -.->|"frequency.value"| bbq
+    subgraph bWIDP["BANDPASS_WIDTH Parameter: 3 Nodes"]
+        bWIDDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 3 (0.5 scaled)"]):::src
+        bWIDAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 3<br/>once scheduled"]):::srcJs ==> bWIDGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    bWIDDef -.->|"Q.value"| bbq
+    bWIDGate -.->|"Q.value"| bbq
+    subgraph bRESP["BANDPASS_RESONANCE Parameter: 3 Nodes"]
+        bRESDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 3 (0.5 scaled)"]):::src
+        bRESAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 3<br/>once scheduled"]):::srcJs ==> bRESGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    bRESDef -.->|"Q.value (adds)"| bbq
+    bRESGate -.->|"Q.value (adds)"| bbq
+    subgraph bMIXP["MIX Parameter: 3 Nodes"]
+        bMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        bMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> bMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    bMIXDef -.->|"gain.value"| bwet
+    bMIXGate -.->|"gain.value"| bwet
+    bMIXDef -.->|"gain.value, via inverter"| bdry
+    bMIXGate -.->|"gain.value, via inverter"| bdry
+    subgraph bBYPP["BYPASS Parameter: 3 Nodes"]
+        bBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        bBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> bBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    bBYPDef -.->|"gain.value"| bbdry
+    bBYPGate -.->|"gain.value"| bbdry
+    bBYPDef -.->|"gain.value, via inverter"| bbyp
+    bBYPGate -.->|"gain.value, via inverter"| bbyp
     sigIn["Signal In"]:::ghost --> bin
     bout --> sigOut["Signal Out"]:::ghost
+    style bFREQP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style bWIDP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style bRESP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style bMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style bBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -535,14 +708,40 @@ flowchart LR
     tig --> tfb["<i>GainNode</i><br/>Feedback<br/>(x0.2)"]:::dsp --> tsd["<i>DelayNode</i><br/>1-sample Delay"]:::dsp --> tig
     tlfo(["<i>OscillatorNode</i><br/>LFO Oscillator<br/>(always running)"]):::srcAr ==> tlg["<i>GainNode</i><br/>LFO Depth Gain"]:::dspAr
     tlg -.->|"gain.value"| tig
-    tFREQ(["<i>2 × ConstantSourceNode + GainNode</i><br/>TREMOLO_FREQ"]):::src -.->|"frequency.value"| tlfo
-    tAMT(["<i>2 × ConstantSourceNode + GainNode</i><br/>TREMOLO_AMOUNT"]):::src -.->|"gain.value"| tlg
-    tMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| twet
-    tMIX -.->|"gain.value, via inverter"| tdry
-    tBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| tbdry
-    tBYP -.->|"gain.value, via inverter"| tbyp
+    subgraph tFREQP["TREMOLO_FREQ Parameter: 3 Nodes"]
+        tFREQDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 4"]):::src
+        tFREQAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 4<br/>once scheduled"]):::srcJs ==> tFREQGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    tFREQDef -.->|"frequency.value"| tlfo
+    tFREQGate -.->|"frequency.value"| tlfo
+    subgraph tAMTP["TREMOLO_AMOUNT Parameter: 3 Nodes"]
+        tAMTDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.501 (-6 dB)"]):::src
+        tAMTAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.501<br/>once scheduled"]):::srcJs ==> tAMTGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    tAMTDef -.->|"gain.value"| tlg
+    tAMTGate -.->|"gain.value"| tlg
+    subgraph tMIXP["MIX Parameter: 3 Nodes"]
+        tMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        tMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> tMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    tMIXDef -.->|"gain.value"| twet
+    tMIXGate -.->|"gain.value"| twet
+    tMIXDef -.->|"gain.value, via inverter"| tdry
+    tMIXGate -.->|"gain.value, via inverter"| tdry
+    subgraph tBYPP["BYPASS Parameter: 3 Nodes"]
+        tBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        tBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> tBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    tBYPDef -.->|"gain.value"| tbdry
+    tBYPGate -.->|"gain.value"| tbdry
+    tBYPDef -.->|"gain.value, via inverter"| tbyp
+    tBYPGate -.->|"gain.value, via inverter"| tbyp
     sigIn["Signal In"]:::ghost --> tin
     tout --> sigOut["Signal Out"]:::ghost
+    style tFREQP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style tAMTP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style tMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style tBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -576,14 +775,40 @@ flowchart LR
     gig --> gfb["<i>GainNode</i><br/>Feedback Gain"]:::dspAr --> gsd["<i>DelayNode</i><br/>1-sample Delay"]:::dsp --> gig
     glfo(["<i>OscillatorNode</i><br/>LFO Oscillator<br/>(always running)"]):::srcAr ==> grg["<i>GainNode</i><br/>Ring Gain<br/>(x1)"]:::dsp
     grg -.->|"gain.value"| gig
-    gMOD(["<i>2 × ConstantSourceNode + GainNode</i><br/>RINGMOD_MODFREQ"]):::src -.->|"frequency.value"| glfo
-    gFB(["<i>2 × ConstantSourceNode + GainNode</i><br/>RINGMOD_FEEDBACK"]):::src -.->|"gain.value"| gfb
-    gMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| gwet
-    gMIX -.->|"gain.value, via inverter"| gdry
-    gBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| gbdry
-    gBYP -.->|"gain.value, via inverter"| gbyp
+    subgraph gMODP["RINGMOD_MODFREQ Parameter: 3 Nodes"]
+        gMODDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 40"]):::src
+        gMODAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 40<br/>once scheduled"]):::srcJs ==> gMODGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    gMODDef -.->|"frequency.value"| glfo
+    gMODGate -.->|"frequency.value"| glfo
+    subgraph gFBP["RINGMOD_FEEDBACK Parameter: 3 Nodes"]
+        gFBDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        gFBAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> gFBGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    gFBDef -.->|"gain.value"| gfb
+    gFBGate -.->|"gain.value"| gfb
+    subgraph gMIXP["MIX Parameter: 3 Nodes"]
+        gMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        gMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> gMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    gMIXDef -.->|"gain.value"| gwet
+    gMIXGate -.->|"gain.value"| gwet
+    gMIXDef -.->|"gain.value, via inverter"| gdry
+    gMIXGate -.->|"gain.value, via inverter"| gdry
+    subgraph gBYPP["BYPASS Parameter: 3 Nodes"]
+        gBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        gBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> gBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    gBYPDef -.->|"gain.value"| gbdry
+    gBYPGate -.->|"gain.value"| gbdry
+    gBYPDef -.->|"gain.value, via inverter"| gbyp
+    gBYPGate -.->|"gain.value, via inverter"| gbyp
     sigIn["Signal In"]:::ghost --> gin
     gout --> sigOut["Signal Out"]:::ghost
+    style gMODP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style gFBP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style gMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style gBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -617,15 +842,47 @@ flowchart LR
     ldl --> lfb["<i>GainNode</i><br/>Feedback Gain"]:::dspAr --> ldl
     llfo(["<i>OscillatorNode</i><br/>LFO Oscillator<br/>(always running)"]):::srcAr ==> llg["<i>GainNode</i><br/>LFO Depth<br/>(x0.003)"]:::dsp
     llg -.->|"delayTime.value"| ldl
-    lLEN(["<i>2 × ConstantSourceNode + GainNode</i><br/>FLANGER_LENGTH"]):::src -.->|"delayTime.value"| ldl
-    lFB(["<i>2 × ConstantSourceNode + GainNode</i><br/>FLANGER_FEEDBACK"]):::src -.->|"gain.value"| lfb
-    lRATE(["<i>2 × ConstantSourceNode + GainNode</i><br/>FLANGER_RATE"]):::src -.->|"frequency.value"| llfo
-    lMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| lwet
-    lMIX -.->|"gain.value, via inverter"| ldry
-    lBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| lbdry
-    lBYP -.->|"gain.value, via inverter"| lbyp
+    subgraph lLENP["FLANGER_LENGTH Parameter: 3 Nodes"]
+        lLENDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.006 (6 ms)"]):::src
+        lLENAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.006<br/>once scheduled"]):::srcJs ==> lLENGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    lLENDef -.->|"delayTime.value"| ldl
+    lLENGate -.->|"delayTime.value"| ldl
+    subgraph lFBP["FLANGER_FEEDBACK Parameter: 3 Nodes"]
+        lFBDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.0032 (-50 dB)"]):::src
+        lFBAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.0032<br/>once scheduled"]):::srcJs ==> lFBGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    lFBDef -.->|"gain.value"| lfb
+    lFBGate -.->|"gain.value"| lfb
+    subgraph lRATEP["FLANGER_RATE Parameter: 3 Nodes"]
+        lRATEDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.6"]):::src
+        lRATEAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.6<br/>once scheduled"]):::srcJs ==> lRATEGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    lRATEDef -.->|"frequency.value"| llfo
+    lRATEGate -.->|"frequency.value"| llfo
+    subgraph lMIXP["MIX Parameter: 3 Nodes"]
+        lMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        lMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> lMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    lMIXDef -.->|"gain.value"| lwet
+    lMIXGate -.->|"gain.value"| lwet
+    lMIXDef -.->|"gain.value, via inverter"| ldry
+    lMIXGate -.->|"gain.value, via inverter"| ldry
+    subgraph lBYPP["BYPASS Parameter: 3 Nodes"]
+        lBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        lBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> lBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    lBYPDef -.->|"gain.value"| lbdry
+    lBYPGate -.->|"gain.value"| lbdry
+    lBYPDef -.->|"gain.value, via inverter"| lbyp
+    lBYPGate -.->|"gain.value, via inverter"| lbyp
     sigIn["Signal In"]:::ghost --> lin
     lout --> sigOut["Signal Out"]:::ghost
+    style lLENP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style lFBP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style lRATEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style lMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style lBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -661,16 +918,54 @@ flowchart LR
     hlfo(["<i>OscillatorNode</i><br/>LFO Oscillator<br/>(always running)"]):::srcAr ==> hlg["<i>GainNode</i><br/>LFO Depth<br/>(x300)"]:::dsp
     hlg -.->|"x2 frequency.value"| ha12
     hlg -.->|"x2 frequency.value"| ha34
-    hMIN(["<i>2 × ConstantSourceNode + GainNode</i><br/>PHASER_RANGEMIN"]):::src -.->|"x2 frequency.value"| ha12
-    hMAX(["<i>2 × ConstantSourceNode + GainNode</i><br/>PHASER_RANGEMAX"]):::src -.->|"x2 frequency.value"| ha34
-    hFB(["<i>2 × ConstantSourceNode + GainNode</i><br/>PHASER_FEEDBACK"]):::src -.->|"gain.value"| hfb
-    hRATE(["<i>2 × ConstantSourceNode + GainNode</i><br/>PHASER_RATE"]):::src -.->|"frequency.value"| hlfo
-    hMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| hwet
-    hMIX -.->|"gain.value, via inverter"| hdry
-    hBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| hbdry
-    hBYP -.->|"gain.value, via inverter"| hbyp
+    subgraph hMINP["PHASER_RANGEMIN Parameter: 3 Nodes"]
+        hMINDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 440"]):::src
+        hMINAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 440<br/>once scheduled"]):::srcJs ==> hMINGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    hMINDef -.->|"x2 frequency.value"| ha12
+    hMINGate -.->|"x2 frequency.value"| ha12
+    subgraph hMAXP["PHASER_RANGEMAX Parameter: 3 Nodes"]
+        hMAXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1600"]):::src
+        hMAXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1600<br/>once scheduled"]):::srcJs ==> hMAXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    hMAXDef -.->|"x2 frequency.value"| ha34
+    hMAXGate -.->|"x2 frequency.value"| ha34
+    subgraph hFBP["PHASER_FEEDBACK Parameter: 3 Nodes"]
+        hFBDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.708 (-3 dB)"]):::src
+        hFBAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.708<br/>once scheduled"]):::srcJs ==> hFBGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    hFBDef -.->|"gain.value"| hfb
+    hFBGate -.->|"gain.value"| hfb
+    subgraph hRATEP["PHASER_RATE Parameter: 3 Nodes"]
+        hRATEDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.5"]):::src
+        hRATEAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.5<br/>once scheduled"]):::srcJs ==> hRATEGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    hRATEDef -.->|"frequency.value"| hlfo
+    hRATEGate -.->|"frequency.value"| hlfo
+    subgraph hMIXP["MIX Parameter: 3 Nodes"]
+        hMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        hMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> hMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    hMIXDef -.->|"gain.value"| hwet
+    hMIXGate -.->|"gain.value"| hwet
+    hMIXDef -.->|"gain.value, via inverter"| hdry
+    hMIXGate -.->|"gain.value, via inverter"| hdry
+    subgraph hBYPP["BYPASS Parameter: 3 Nodes"]
+        hBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        hBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> hBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    hBYPDef -.->|"gain.value"| hbdry
+    hBYPGate -.->|"gain.value"| hbdry
+    hBYPDef -.->|"gain.value, via inverter"| hbyp
+    hBYPGate -.->|"gain.value, via inverter"| hbyp
     sigIn["Signal In"]:::ghost --> hin
     hout --> sigOut["Signal Out"]:::ghost
+    style hMINP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style hMAXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style hFBP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style hRATEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style hMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style hBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -701,18 +996,68 @@ flowchart LR
     ehi --> ewet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> ebyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> eout["<i>GainNode</i><br/>Out"]:::wrap
     ein --> edry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> ebyp
     ein --> ebdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> eout
-    eLF(["<i>2 × ConstantSourceNode + GainNode</i><br/>EQ3BAND_LOWFREQ"]):::src -.->|"frequency.value"| elo
-    eLG(["<i>2 × ConstantSourceNode + GainNode</i><br/>EQ3BAND_LOWGAIN"]):::src -.->|"gain.value"| elo
-    eMF(["<i>2 × ConstantSourceNode + GainNode</i><br/>EQ3BAND_MIDFREQ"]):::src -.->|"frequency.value"| emid
-    eMG(["<i>2 × ConstantSourceNode + GainNode</i><br/>EQ3BAND_MIDGAIN"]):::src -.->|"gain.value"| emid
-    eHF(["<i>2 × ConstantSourceNode + GainNode</i><br/>EQ3BAND_HIGHFREQ"]):::src -.->|"frequency.value"| ehi
-    eHG(["<i>2 × ConstantSourceNode + GainNode</i><br/>EQ3BAND_HIGHGAIN"]):::src -.->|"gain.value"| ehi
-    eMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| ewet
-    eMIX -.->|"gain.value, via inverter"| edry
-    eBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| ebdry
-    eBYP -.->|"gain.value, via inverter"| ebyp
+    subgraph eLFP["EQ3BAND_LOWFREQ Parameter: 3 Nodes"]
+        eLFDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 200"]):::src
+        eLFAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 200<br/>once scheduled"]):::srcJs ==> eLFGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    eLFDef -.->|"frequency.value"| elo
+    eLFGate -.->|"frequency.value"| elo
+    subgraph eLGP["EQ3BAND_LOWGAIN Parameter: 3 Nodes"]
+        eLGDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        eLGAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> eLGGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    eLGDef -.->|"gain.value"| elo
+    eLGGate -.->|"gain.value"| elo
+    subgraph eMFP["EQ3BAND_MIDFREQ Parameter: 3 Nodes"]
+        eMFDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 200"]):::src
+        eMFAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 200<br/>once scheduled"]):::srcJs ==> eMFGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    eMFDef -.->|"frequency.value"| emid
+    eMFGate -.->|"frequency.value"| emid
+    subgraph eMGP["EQ3BAND_MIDGAIN Parameter: 3 Nodes"]
+        eMGDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        eMGAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> eMGGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    eMGDef -.->|"gain.value"| emid
+    eMGGate -.->|"gain.value"| emid
+    subgraph eHFP["EQ3BAND_HIGHFREQ Parameter: 3 Nodes"]
+        eHFDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 200"]):::src
+        eHFAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 200<br/>once scheduled"]):::srcJs ==> eHFGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    eHFDef -.->|"frequency.value"| ehi
+    eHFGate -.->|"frequency.value"| ehi
+    subgraph eHGP["EQ3BAND_HIGHGAIN Parameter: 3 Nodes"]
+        eHGDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        eHGAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> eHGGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    eHGDef -.->|"gain.value"| ehi
+    eHGGate -.->|"gain.value"| ehi
+    subgraph eMIXP["MIX Parameter: 3 Nodes"]
+        eMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        eMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> eMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    eMIXDef -.->|"gain.value"| ewet
+    eMIXGate -.->|"gain.value"| ewet
+    eMIXDef -.->|"gain.value, via inverter"| edry
+    eMIXGate -.->|"gain.value, via inverter"| edry
+    subgraph eBYPP["BYPASS Parameter: 3 Nodes"]
+        eBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        eBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> eBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    eBYPDef -.->|"gain.value"| ebdry
+    eBYPGate -.->|"gain.value"| ebdry
+    eBYPDef -.->|"gain.value, via inverter"| ebyp
+    eBYPGate -.->|"gain.value, via inverter"| ebyp
     sigIn["Signal In"]:::ghost --> ein
     eout --> sigOut["Signal Out"]:::ghost
+    style eLFP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style eLGP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style eMFP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style eMGP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style eHFP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style eHGP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style eMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style eBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -743,14 +1088,40 @@ flowchart LR
     rfv --> rwet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> rbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> rout["<i>GainNode</i><br/>Out"]:::wrap
     rin --> rdry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> rbyp
     rin --> rbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> rout
-    rDAMP(["<i>2 × ConstantSourceNode + GainNode</i><br/>REVERB_DAMPFREQ"]):::src -.->|"x8 lowpass frequency.value"| rfv
-    rTIME(["<i>2 × ConstantSourceNode + GainNode</i><br/>REVERB_TIME"]):::src -.->|"x8 feedback gain.value"| rfv
-    rMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| rwet
-    rMIX -.->|"gain.value, via inverter"| rdry
-    rBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| rbdry
-    rBYP -.->|"gain.value, via inverter"| rbyp
+    subgraph rDAMPP["REVERB_DAMPFREQ Parameter: 3 Nodes"]
+        rDAMPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 8000"]):::src
+        rDAMPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 8000<br/>once scheduled"]):::srcJs ==> rDAMPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    rDAMPDef -.->|"x8 lowpass frequency.value"| rfv
+    rDAMPGate -.->|"x8 lowpass frequency.value"| rfv
+    subgraph rTIMEP["REVERB_TIME Parameter: 3 Nodes"]
+        rTIMEDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.7 (3500 scaled)"]):::src
+        rTIMEAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.7<br/>once scheduled"]):::srcJs ==> rTIMEGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    rTIMEDef -.->|"x8 feedback gain.value"| rfv
+    rTIMEGate -.->|"x8 feedback gain.value"| rfv
+    subgraph rMIXP["MIX Parameter: 3 Nodes"]
+        rMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        rMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> rMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    rMIXDef -.->|"gain.value"| rwet
+    rMIXGate -.->|"gain.value"| rwet
+    rMIXDef -.->|"gain.value, via inverter"| rdry
+    rMIXGate -.->|"gain.value, via inverter"| rdry
+    subgraph rBYPP["BYPASS Parameter: 3 Nodes"]
+        rBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        rBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> rBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    rBYPDef -.->|"gain.value"| rbdry
+    rBYPGate -.->|"gain.value"| rbdry
+    rBYPDef -.->|"gain.value, via inverter"| rbyp
+    rBYPGate -.->|"gain.value, via inverter"| rbyp
     sigIn["Signal In"]:::ghost --> rin
     rout --> sigOut["Signal Out"]:::ghost
+    style rDAMPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style rTIMEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style rMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style rBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -786,16 +1157,54 @@ flowchart LR
     cdl --> cvg["<i>8 × GainNode</i><br/>8 Voice Gains"]:::dspAr
     clfo(["<i>OscillatorNode</i><br/>LFO Oscillator<br/>(always running)"]):::srcAr ==> clg["<i>GainNode</i><br/>LFO Depth Gain"]:::dspAr
     clg -.->|"x8 delayTime.value"| cdl
-    cLEN(["<i>2 × ConstantSourceNode + GainNode</i><br/>CHORUS_LENGTH"]):::src -.->|"x8 delayTime.value"| cdl
-    cRATE(["<i>2 × ConstantSourceNode + GainNode</i><br/>CHORUS_RATE"]):::src -.->|"frequency.value"| clfo
-    cMOD(["<i>2 × ConstantSourceNode + GainNode</i><br/>CHORUS_MOD"]):::src -.->|"gain.value"| clg
-    cVOICE(["<i>8 × (2 × ConstantSourceNode + GainNode)</i><br/>8 Voice Params<br/>(CHORUS_NUMVOICES)"]):::src -.->|"x8 gain.value"| cvg
-    cMIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX"]):::src -.->|"gain.value"| cwet
-    cMIX -.->|"gain.value, via inverter"| cdry
-    cBYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS"]):::src -.->|"gain.value"| cbdry
-    cBYP -.->|"gain.value, via inverter"| cbyp
+    subgraph cLENP["CHORUS_LENGTH Parameter: 3 Nodes"]
+        cLENDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.015 (15 ms)"]):::src
+        cLENAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.015<br/>once scheduled"]):::srcJs ==> cLENGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    cLENDef -.->|"x8 delayTime.value"| cdl
+    cLENGate -.->|"x8 delayTime.value"| cdl
+    subgraph cRATEP["CHORUS_RATE Parameter: 3 Nodes"]
+        cRATEDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.5"]):::src
+        cRATEAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.5<br/>once scheduled"]):::srcJs ==> cRATEGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    cRATEDef -.->|"frequency.value"| clfo
+    cRATEGate -.->|"frequency.value"| clfo
+    subgraph cMODP["CHORUS_MOD Parameter: 3 Nodes"]
+        cMODDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.0007 (0.7 / 1000)"]):::src
+        cMODAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.0007<br/>once scheduled"]):::srcJs ==> cMODGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    cMODDef -.->|"gain.value"| clg
+    cMODGate -.->|"gain.value"| clg
+    subgraph cVOICEP["CHORUS_NUMVOICES: 8 Voice Parameters, 24 Nodes"]
+        cVOICEDef(["<i>8 × ConstantSourceNode</i><br/>Default Sources<br/>Voice 1: offset 1, voices 2-8: 0"]):::src
+        cVOICEAuto(["<i>8 × ConstantSourceNode</i><br/>Automation Sources<br/>Offset 0, then 1 - default<br/>for voices 1..n once scheduled"]):::srcJs ==> cVOICEGate["<i>8 × GainNode</i><br/>Gates<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    cVOICEDef -.->|"x8 gain.value"| cvg
+    cVOICEGate -.->|"x8 gain.value"| cvg
+    subgraph cMIXP["MIX Parameter: 3 Nodes"]
+        cMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        cMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> cMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    cMIXDef -.->|"gain.value"| cwet
+    cMIXGate -.->|"gain.value"| cwet
+    cMIXDef -.->|"gain.value, via inverter"| cdry
+    cMIXGate -.->|"gain.value, via inverter"| cdry
+    subgraph cBYPP["BYPASS Parameter: 3 Nodes"]
+        cBYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        cBYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> cBYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    cBYPDef -.->|"gain.value"| cbdry
+    cBYPGate -.->|"gain.value"| cbdry
+    cBYPDef -.->|"gain.value, via inverter"| cbyp
+    cBYPGate -.->|"gain.value, via inverter"| cbyp
     sigIn["Signal In"]:::ghost --> cin
     cout --> sigOut["Signal Out"]:::ghost
+    style cLENP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style cRATEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style cMODP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style cVOICEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style cMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style cBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -815,7 +1224,7 @@ For one `leak_demo.py` track (VOLUME + REVERB):
 
 | Per track | VOLUME | REVERB | Total |
 |---|---|---|---|
-| Control-signal parameters (orange parameter boxes) | 2 | 4 | 6 |
+| Control-signal parameters (dashed parameter groups) | 2 | 4 | 6 |
 | Always-running `ConstantSourceNode`s | 4 | 8 | **12** |
 | AudioParams driven at audio rate | 3 gains | 12 gains + 8 lowpass frequencies | **23** |
 
@@ -1000,10 +1409,17 @@ Crossfades between the dry input and the processed signal. An inverter makes `we
 flowchart LR
     inp["<i>GainNode</i><br/>Input"]:::wrap --> internals["<i>AudioNodes</i><br/>Effect Internals"]:::dsp --> wet["<i>GainNode</i><br/>Bypass (Wet) Gain"]:::wrapAr --> out["<i>GainNode</i><br/>Out"]:::wrap
     inp --> dry["<i>GainNode</i><br/>Bypass Dry Gain"]:::wrapAr --> out
-    BYP["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS Param"]:::src -.->|"gain.value"| dry
-    BYP ==> inv["<i>GainNode</i><br/>Inverter (Gain -1)"]:::wrap -.->|"gain.value"| wet
+    subgraph BYPP["BYPASS Parameter: 3 Nodes"]
+        BYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        BYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> BYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    BYPDef -.->|"gain.value"| dry
+    BYPGate -.->|"gain.value"| dry
+    BYPDef ==> inv["<i>GainNode</i><br/>Inverter (Gain -1)"]:::wrap -.->|"gain.value"| wet
+    BYPGate ==> inv
     sigIn["Signal In"]:::ghost --> inp
     out --> sigOut["Signal Out"]:::ghost
+    style BYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -1027,9 +1443,16 @@ Used by every effect with a MIX parameter (all but VOLUME, PAN, COMPRESSOR, TEMP
 flowchart LR
     inp["<i>GainNode</i><br/>Input"]:::wrap --> internals["<i>AudioNodes</i><br/>Effect DSP"]:::dsp --> wetL["<i>GainNode</i><br/>Wet Level Gain"]:::wrapAr --> o["<i>GainNode</i><br/>To the Base Wrapper's Wet Path"]:::wrap
     inp --> dryL["<i>GainNode</i><br/>Dry Level Gain"]:::wrapAr --> o
-    MIX["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX Param"]:::src -.->|"gain.value"| wetL
-    MIX ==> inv["<i>GainNode</i><br/>Inverter (Gain -1)"]:::wrap -.->|"gain.value"| dryL
+    subgraph MIXP["MIX Parameter: 3 Nodes"]
+        MIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        MIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> MIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    MIXDef -.->|"gain.value"| wetL
+    MIXGate -.->|"gain.value"| wetL
+    MIXDef ==> inv["<i>GainNode</i><br/>Inverter (Gain -1)"]:::wrap -.->|"gain.value"| dryL
+    MIXGate ==> inv
     sigIn["Signal In"]:::ghost --> inp
+    style MIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -1137,14 +1560,40 @@ flowchart LR
     byp --> out["<i>GainNode</i><br/>Out"]:::wrap
     bypDry --> out
 
-    DAMP(["<i>2 × ConstantSourceNode + GainNode</i><br/>REVERB_DAMPFREQ"]):::src -.->|x8| lp
-    TIME(["<i>2 × ConstantSourceNode + GainNode</i><br/>REVERB_TIME"]):::src -.->|x8| fb
-    MIX(["<i>2 × ConstantSourceNode + GainNode</i><br/>MIX<br/>Plus an inverter"]):::src -.->|"gain.value"| wetL
-    MIX -.->|"gain.value"| dryL
-    BYP(["<i>2 × ConstantSourceNode + GainNode</i><br/>BYPASS<br/>Plus an inverter"]):::src -.->|"gain.value"| bypDry
-    BYP -.->|"gain.value"| byp
+    subgraph DAMPP["REVERB_DAMPFREQ Parameter: 3 Nodes"]
+        DAMPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 8000"]):::src
+        DAMPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 8000<br/>once scheduled"]):::srcJs ==> DAMPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    DAMPDef -.->|"x8 frequency.value"| lp
+    DAMPGate -.->|"x8 frequency.value"| lp
+    subgraph TIMEP["REVERB_TIME Parameter: 3 Nodes"]
+        TIMEDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.7 (3500 scaled)"]):::src
+        TIMEAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.7<br/>once scheduled"]):::srcJs ==> TIMEGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    TIMEDef -.->|"x8 gain.value"| fb
+    TIMEGate -.->|"x8 gain.value"| fb
+    subgraph MIXP["MIX Parameter: 3 Nodes (+ inverter, not drawn)"]
+        MIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        MIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> MIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    MIXDef -.->|"gain.value"| wetL
+    MIXGate -.->|"gain.value"| wetL
+    MIXDef -.->|"gain.value"| dryL
+    MIXGate -.->|"gain.value"| dryL
+    subgraph BYPP["BYPASS Parameter: 3 Nodes (+ inverter, not drawn)"]
+        BYPDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        BYPAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value<br/>once scheduled"]):::srcJs ==> BYPGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    BYPDef -.->|"gain.value"| bypDry
+    BYPGate -.->|"gain.value"| bypDry
+    BYPDef -.->|"gain.value"| byp
+    BYPGate -.->|"gain.value"| byp
     sigIn["Signal In"]:::ghost --> inp
     out --> sigOut["Signal Out"]:::ghost
+    style DAMPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style TIMEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style MIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style BYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
