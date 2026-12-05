@@ -342,8 +342,11 @@ aren't affected). Routines: `scripts/measure-daw-load.js`, `scripts/paint-ab.js`
 | Audio while playing | **100% of the time in underrun: silent** | | |
 
 The DAW holds 25,600 clip `<button>`s, 25,609 `<canvas>` elements and 112,000 DOM elements in total. Nothing is
-virtualized: the whole 1,600-measure timeline (64,000 px wide) is in the DOM, while ~25 measures (~400 clips) are
-on screen.
+virtualized. At the default zoom it wouldn't matter: `setDAWData` sets `trackWidth = 64000 / playLength` and a
+measure is `trackWidth / 60` px wide (`MEASURES_FIT_TO_SCREEN = 61`), so this 1,601-measure song is ~0.67 px per
+measure and ~1,070 px wide in total. The whole song is on screen, and each 16th-note clip (0.04 px) is held at the
+2 px minimum width, so ~50 clips are stacked on every pixel. (Corrected 2026-12-05: an earlier version of this
+section said the timeline was 64,000 px wide with ~400 clips on screen.)
 
 ### Where the time goes
 
@@ -363,7 +366,7 @@ No invalidation was recorded for those paints, and no CSS animations were runnin
 keep the document dirty. The likely cause is Chrome's canvas resource limits with tens of thousands of 2D
 canvases, not verified. This branch's Debug panel runs a `requestAnimationFrame` loop that asks for a frame every
 vsync; on `main`, which has no Debug panel, idle frames may be rarer, but every frame that does happen (playhead,
-hover, any state change) pays the 12-26 ms paint. Each clip is ~2.5 px wide at this zoom, so its waveform isn't
+hover, any state change) pays the 12-26 ms paint. Each clip is drawn 2 px wide at this zoom, so its waveform isn't
 readable anyway.
 
 **2. Every `Clip` re-renders on any change it subscribes to, and each render translates five strings.** Each
@@ -393,8 +396,13 @@ Visual (DAW), most effect first:
 - **Stop giving each clip a canvas.** Skip the waveform when a clip is narrower than ~8 px (cheapest, and the
   waveform is unreadable there anyway), or draw each track's waveforms into one canvas covering the visible range.
   Measured effect of hiding the canvases: idle paints 56 → 7 per 2 s.
-- **Render only the clips near the visible range** (horizontal virtualization). Clips are sorted by measure, so
-  the visible range is a binary search. ~400 of 25,600 clips on screen here. Accessibility needs care, since
+- **Draw dense tracks as one image** (level of detail). When clips are narrower than a few pixels, as here at
+  the default zoom, draw the track's clips into one canvas instead of one element per clip. This is what helps
+  at the default zoom, where everything is on screen.
+- **Render only the clips near the visible range** (horizontal virtualization), for when the user zooms in. Any
+  zoom step clamps `trackWidth` to at least 650 (`zoomX`), ~10.8 px per measure, so this song becomes ~17,300 px
+  wide with ~10% of it on screen. Clips are sorted by measure, so the visible range is a binary search.
+  Accessibility needs care, since
   clips are tab stops with aria labels and Ctrl+I jumps from code to a clip: tabbing past the last rendered clip,
   or Ctrl+I to an off-screen clip, must scroll first and then focus. An alternative is one tab stop per track with
   arrow keys between clips (roving `tabindex`), which also shortens the tab order for big scripts; a design
