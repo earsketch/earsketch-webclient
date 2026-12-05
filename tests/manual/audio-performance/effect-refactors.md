@@ -30,6 +30,7 @@ flowchart LR
         f1["DSP node"]:::dsp
         f2["Wrapper or routing<br/>(bypass, wet/dry, inverter,<br/>effect input/out, neighbours)"]:::wrap
         f3(["Source node<br/>(ConstantSourceNode, LFO)"]):::src
+        f4(("<i>AudioParam</i><br/>(not a node)<br/>own value + Σ inputs")):::param
     end
     subgraph legBorder["Border: how its parameters are set"]
         direction LR
@@ -46,6 +47,7 @@ flowchart LR
         e7["node"]:::wrap -->|"dashed: audio path only<br/>under some condition"| e8["node"]:::wrap
     end
     linkStyle 3 stroke-dasharray:6 4
+    classDef param fill:#ffffff,stroke:#374151,stroke-width:1.5px,color:#111
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
@@ -65,6 +67,9 @@ flowchart LR
 
 - Fill and border are independent: a red-bordered grey box is a wet/dry or bypass gain driven at audio rate, a
   green-bordered blue box is a filter whose parameters are set from JavaScript.
+- A white circle is an AudioParam, not a node. Web Audio adds every signal connected to it (the dotted edges
+  in) to the param's own value, and that sum is what the node uses (the "applied" edge out). Only the VOLUME
+  diagrams draw these; elsewhere dotted edges go straight to the node and the sum is implied.
 - Sources follow the same border rule: an automation source (offset scheduled from JavaScript) has a
   green border; an LFO whose frequency is driven by a parameter signal has a red one.
 - Red wins over green: a node with a plain base value plus an LFO connected on top (a chorus or flanger delay,
@@ -290,21 +295,25 @@ flowchart LR
         gDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1.0 (0 dB)"]):::src
         gAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1.0<br/>once scheduled"]):::srcJs ==> gGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
     end
-    gDef -.->|"gain"| vgain
-    gGate -.->|"gain"| vgain
+    gDef -.-> gSum
+    gGate -.-> gSum
+    gSum(("<i>AudioParam</i><br/>volume.gain<br/>0 + Σ inputs")):::param -.->|"applied"| vgain
     subgraph BYPp["BYPASS Parameter: 3 Nodes"]
         bDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
         bAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then b<br/>once scheduled"]):::srcJs ==> bGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
     end
-    bDef -.->|"gain"| vdry
-    bGate -.->|"gain"| vdry
+    bDef -.-> dSum
+    bGate -.-> dSum
+    dSum(("<i>AudioParam</i><br/>bypassDry.gain<br/>0 + Σ inputs")):::param -.->|"applied"| vdry
     bDef ==> inv["<i>GainNode</i><br/>Inverter<br/>Gain = -1"]:::wrap
     bGate ==> inv
-    inv -.->|"gain (adds -b to 1)"| vwet
+    inv -.-> wSum
+    wSum(("<i>AudioParam</i><br/>bypass.gain<br/>1 + Σ inputs")):::param -.->|"applied"| vwet
     vin -->|"only when every automated<br/>param is DAW-bypassed"| vout
     style GAINp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     style BYPp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
-    linkStyle 16 stroke-dasharray:6 4
+    linkStyle 19 stroke-dasharray:6 4
+    classDef param fill:#ffffff,stroke:#374151,stroke-width:1.5px,color:#111
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
