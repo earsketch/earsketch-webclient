@@ -560,3 +560,60 @@ flowchart LR
 
 **After: 5 nodes, 0 sources, ~17.2 ms/s while sounding (from 18.2), near zero while silent. Steps 3 and 5 are
 where the large wins are, and both need measuring.**
+
+---
+
+## FILTER
+
+**Today: 21 nodes, 8 sources, 2.1 ms/s. 1.3% of calls; 72% ramps, the most automated effect after VOLUME.**
+
+One lowpass biquad. FILTER_FREQ goes to `frequency` unscaled; FILTER_RESONANCE (0-1) maps linearly to Q 1-5.
+Students mostly use it for filter sweeps.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    fin["input"]:::wrap --> fbq["lowpass biquad"]:::ar
+    fbq --> fwet["wetLevel"]:::ar --> fbyp["bypass (wet)"]:::ar --> fout["out"]:::wrap
+    fin --> fdry["dryLevel"]:::ar --> fbyp
+    fin --> fbdry["bypassDry"]:::ar --> fout
+    fFREQ(["FILTER_FREQ"]):::csn -.->|"frequency"| fbq
+    fRES(["FILTER_RESONANCE"]):::csn -.->|"Q"| fbq
+    fMIX(["MIX"]):::csn -.-> fwet
+    fMIX -.->|"via inverter"| fdry
+    fBYP(["BYPASS"]):::csn -.-> fbdry
+    fBYP -.->|"via inverter"| fbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Direct schedules on `frequency` and `Q`** (both mappings are linear, so ramps stay ramps). *Same sound.*
+2. **Shared wrapper.** MIX defaults to 1, so a FILTER without MIX or BYPASS needs no wrapper at all: just the
+   biquad. *Same sound.*
+3. Optional: **k-rate `frequency` and `Q`**, as for [WAH](#wah). This matters more here than anywhere else,
+   because most FILTERs are sweeping: a ramp costs ~1.98 ms/s a-rate vs ~0.6-0.77 k-rate. With Q up to 5 a
+   2.9 ms step could be faintly audible on a slow, resonant sweep: **may change the sound**, check by ear.
+4. Note for the future, not efficiency: a linear ramp in Hz sounds lopsided (most of the sweep happens at the top).
+   `exponentialRampToValueAtTime` would sound more natural, but **changes the sound** of existing scripts.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    fin["input"]:::wrap --> fbq["lowpass biquad<br/>frequency, Q scheduled<br/>(optionally k-rate)"]:::js --> fwet["wet gain"]:::js --> fout["out"]:::wrap
+    fin --> fdry["dry gain"]:::js --> fout
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 5 nodes, or 1 (the biquad) with MIX at 1 and no BYPASS; 0 sources; ~0.6-0.8 ms/s (from 2.1); while
+sweeping ~2.0-2.2 a-rate or ~0.6-1.0 k-rate.**
