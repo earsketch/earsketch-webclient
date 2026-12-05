@@ -1579,24 +1579,24 @@ mostly cost their own extra nodes. The per-sample price is real only for LFOs an
 Counted from `effectlibrary.ts`. "Driven params" = AudioParams receiving an audio-rate signal.
 Always-running sources = `ConstantSourceNode`s (+ LFO `OscillatorNode`s).
 
-| Effect | Nodes | Always-running sources | Real DSP nodes | Driven params | Cost per instance* |
+| Effect | Nodes | Real DSP nodes | Always-running sources | Driven params | Cost per instance* |
 |---|---|---|---|---|---|
-| VOLUME | 12 | 4 | 1 | 3 (gains) | 0.06% |
-| PAN | 16 | 4 | 5 | 4 (gains) | 0.11% |
-| COMPRESSOR | 15 | 6 | 1 | 2 gains + 2 k-rate | 0.18% |
-| DISTORTION | 17 | 4 | 3 | 4 (gains) | 0.13% |
-| WAH | 18 | 6 | 1 | 4 gains + 1 biquad | 0.12% |
-| PITCHSHIFT | 18 | 6 | 1 | 4 gains + 1 worklet | 1.25% |
-| FILTER | 21 | 8 | 1 | 4 gains + 2 biquad | 0.14% |
-| DELAY | 22 | 8 | 2 | 5 gains + 1 delayTime | 0.19% |
-| BANDPASS | 24 | 10 | 1 | 4 gains + 2 biquad (Q driven twice) | 0.14% |
-| TREMOLO | 25 | 8 + 1 LFO | 5 | 6 gains + 1 osc | 0.24% |
-| RINGMOD | 25 | 8 + 1 LFO | 5 | 6 gains + 1 osc | 0.24% |
-| FLANGER | 27 | 10 + 1 LFO | 4 | 5 gains + 1 delayTime + 1 osc | 0.30% |
-| PHASER | 34 | 12 + 1 LFO | 8 | 5 gains + 4 biquad + 1 osc | 0.98% |
-| EQ3BAND | 35 | 16 | 3 | 4 gains + 6 biquad (3 frequencies, 3 shelf/peak gains) | 0.23% |
-| REVERB | 57 | 8 | 37 | 12 gains + 8 biquad | 1.30% |
-| CHORUS | 65 | 26 + 1 LFO | 18 | 13 gains + 8 delayTime + 1 osc | 0.59% |
+| VOLUME | 12 | 1 | 4 | 3 (gains) | 0.06% |
+| PAN | 16 | 5 | 4 | 4 (gains) | 0.11% |
+| COMPRESSOR | 15 | 1 | 6 | 2 gains + 2 k-rate | 0.18% |
+| DISTORTION | 17 | 3 | 4 | 4 (gains) | 0.13% |
+| WAH | 18 | 1 | 6 | 4 gains + 1 biquad | 0.12% |
+| PITCHSHIFT | 18 | 1 | 6 | 4 gains + 1 worklet | 1.25% |
+| FILTER | 21 | 1 | 8 | 4 gains + 2 biquad | 0.14% |
+| DELAY | 22 | 2 | 8 | 5 gains + 1 delayTime | 0.19% |
+| BANDPASS | 24 | 1 | 10 | 4 gains + 2 biquad (Q driven twice) | 0.14% |
+| TREMOLO | 25 | 5 | 8 + 1 LFO | 6 gains + 1 osc | 0.24% |
+| RINGMOD | 25 | 5 | 8 + 1 LFO | 6 gains + 1 osc | 0.24% |
+| FLANGER | 27 | 4 | 10 + 1 LFO | 5 gains + 1 delayTime + 1 osc | 0.30% |
+| PHASER | 34 | 8 | 12 + 1 LFO | 5 gains + 4 biquad + 1 osc | 0.98% |
+| EQ3BAND | 35 | 3 | 16 | 4 gains + 6 biquad (3 frequencies, 3 shelf/peak gains) | 0.23% |
+| REVERB | 57 | 37 | 8 | 12 gains + 8 biquad | 1.30% |
+| CHORUS | 65 | 18 | 26 + 1 LFO | 13 gains + 8 delayTime + 1 osc | 0.59% |
 
 \* Share of the real-time audio budget per instance, Apple Silicon Mac (experiment 2b). Experiment 9 re-measured
 each effect in isolation (`bench/effect-bench.html`, median of 5) and got the same order, except PITCHSHIFT (1.8%)
