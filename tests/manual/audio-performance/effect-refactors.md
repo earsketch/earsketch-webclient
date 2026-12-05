@@ -1027,3 +1027,69 @@ flowchart LR
 
 **After: 11 nodes, 1 running source (the LFO), ~8.8 ms/s with steps 1-3 (from 9.3), ~3.5-4 ms/s with k-rate
 filters.**
+
+---
+
+## EQ3BAND
+
+**Today: 35 nodes, 16 sources, 4.2 ms/s (experiment 9; 2b measured about half that, unexplained). 0.2% of calls;
+12% ramps.**
+
+Three biquads in series: low shelf, mid peak (Q 1) and high shelf. Six parameters (a gain in dB and a frequency
+for each band), so 12 of the 16 sources. Every band is built and runs even when its gain is 0 dB. Scripts mostly
+set EQ3BAND_LOWGAIN and sometimes EQ3BAND_HIGHGAIN; the mid band and the frequencies are rarely touched. All three
+frequencies default to 200 Hz, so the default "high" shelf boosts or cuts everything above 200 Hz.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    ein["input"]:::wrap --> elo["lowshelf"]:::ar --> emid["peaking"]:::ar --> ehi["highshelf"]:::ar
+    ehi --> ewet["wetLevel"]:::ar --> ebyp["bypass (wet)"]:::ar --> eout["out"]:::wrap
+    ein --> edry["dryLevel"]:::ar --> ebyp
+    ein --> ebdry["bypassDry"]:::ar --> eout
+    eLF(["EQ3BAND_LOWFREQ"]):::csn -.->|"frequency"| elo
+    eLG(["EQ3BAND_LOWGAIN"]):::csn -.->|"gain"| elo
+    eMF(["EQ3BAND_MIDFREQ"]):::csn -.->|"frequency"| emid
+    eMG(["EQ3BAND_MIDGAIN"]):::csn -.->|"gain"| emid
+    eHF(["EQ3BAND_HIGHFREQ"]):::csn -.->|"frequency"| ehi
+    eHG(["EQ3BAND_HIGHGAIN"]):::csn -.->|"gain"| ehi
+    eMIX(["MIX"]):::csn -.-> ewet
+    eMIX -.->|"via inverter"| edry
+    eBYP(["BYPASS"]):::csn -.-> ebdry
+    eBYP -.->|"via inverter"| ebyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Plain values / direct schedules** on all six params (gains are already in dB on the biquad, so dB ramps stay
+   linear). *Same sound.* Removes 12 of the 16 sources.
+2. **Build only the bands that do something.** A shelf or peaking biquad at 0 dB is the identity: with A = 1 the
+   numerator and denominator coefficients are equal (for the low shelf, b0 = a0 = 2 + 2α, b1 = a1 = -4 cos ω,
+   b2 = a2 = 2 - 2α), so H(z) = 1. Leave out any band whose gain is 0 dB for the whole play range. In the common
+   case (only LOWGAIN set) that is 1 biquad instead of 3. *Same sound* (float rounding of the coefficients aside,
+   ~-140 dB).
+3. **Shared wrapper.** MIX defaults to 1, so usually no wrapper. *Same sound.*
+4. Optional: k-rate params for automated sweeps, as for [WAH](#wah) (**may change the sound**).
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    ein["input"]:::wrap --> elo["lowshelf<br/>(only if LOWGAIN ≠ 0 dB)"]:::js -.-> emid["peaking<br/>(only if MIDGAIN ≠ 0 dB)"]:::js -.-> ehi["highshelf<br/>(only if HIGHGAIN ≠ 0 dB)"]:::js
+    ehi --> ewet["wet gain"]:::js --> eout["out"]:::wrap
+    ein --> edry["dry gain"]:::js --> eout
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 1-3 biquads, plus the 4-node wrapper only when MIX or BYPASS is used; 0 sources; ~0.6 ms/s for one
+band, ~1.8-2.0 for three (from 4.2).**
