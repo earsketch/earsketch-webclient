@@ -425,3 +425,58 @@ flowchart LR
 ```
 
 **After: 5 nodes, 0 sources, ~0.42 ms/s (from 1.4).**
+
+---
+
+## WAH
+
+**Today: 18 nodes, 6 sources, 1.9 ms/s. 0.1% of calls; 33% ramps.**
+
+One bandpass biquad, Q fixed at 1.25. WAH_POSITION (0-1) maps linearly to 350 Hz-10 kHz on its frequency. A wah
+is meant to be swept, and a third of WAH calls are ramps.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    win["input"]:::wrap --> wbq["bandpass biquad"]:::ar
+    wbq --> wwet["wetLevel"]:::ar --> wbyp["bypass (wet)"]:::ar --> wout["out"]:::wrap
+    win --> wdry["dryLevel"]:::ar --> wbyp
+    win --> wbdry["bypassDry"]:::ar --> wout
+    wPOS(["WAH_POSITION"]):::csn -.->|"frequency"| wbq
+    wMIX(["MIX"]):::csn -.-> wwet
+    wMIX -.->|"via inverter"| wdry
+    wBYP(["BYPASS"]):::csn -.-> wbdry
+    wBYP -.->|"via inverter"| wbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Direct schedule on `frequency`.** The position-to-Hz mapping is linear, so ramps stay linear. *Same sound.*
+2. **Shared wrapper.** *Same sound.*
+3. Optional: **`frequency.automationRate = "k-rate"`**. While a ramp runs, an a-rate biquad frequency recomputes
+   the filter coefficients every sample (1.98 ms/s, experiment 9b); k-rate does it once per 128-sample block
+   (~0.6-0.77). Constant values cost the same either way (the REVERB worklet work found k-rate saves nothing
+   there). The filter would step every 2.9 ms during a sweep. With Q at 1.25 that is unlikely to be audible,
+   but it **may change the sound**: listen to a fast full-range sweep before adopting it. The same option
+   applies to FILTER, BANDPASS and EQ3BAND.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    win["input"]:::wrap --> wbq["bandpass biquad<br/>frequency scheduled<br/>(optionally k-rate)"]:::js --> wwet["wet gain"]:::js --> wout["out"]:::wrap
+    win --> wdry["dry gain"]:::js --> wout
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 5 nodes, 0 sources, ~0.8 ms/s (from 1.9); while sweeping ~2.2 a-rate or ~0.8-1.0 k-rate.**
