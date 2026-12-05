@@ -874,3 +874,72 @@ flowchart LR
 ```
 
 **After: 6 nodes (8 with feedback), 1 running source (the LFO), ~0.7 ms/s (from 2.6; ~1.0 with feedback).**
+
+---
+
+## FLANGER
+
+**Today: 27 nodes, 10 sources + 1 LFO, 2.9 ms/s. 0.1% of calls; 27% ramps.**
+
+One short delay with a feedback loop. Its `delayTime` is FLANGER_LENGTH plus an LFO (FLANGER_RATE Hz) through a
+fixed depth gain of 0.003 (±3 ms). The LFO-driven delay time genuinely needs audio rate. Because the delay sits
+in a cycle, Web Audio clamps it to at least 128 samples (2.9 ms), so with the default 6 ms ± 3 ms the sweep
+bottoms out against the clamp, and FLANGER_LENGTH below ~3 ms behaves like 3 ms.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    lin["input"]:::wrap --> ldl["delay"]:::ar
+    ldl --> lwet["wetLevel"]:::ar --> lbyp["bypass (wet)"]:::ar --> lout["out"]:::wrap
+    lin --> ldry["dryLevel"]:::ar --> lbyp
+    lin --> lbdry["bypassDry"]:::ar --> lout
+    ldl --> lfb["feedback gain"]:::ar --> ldl
+    llfo(["LFO oscillator<br/>(always running)"]):::csn --> llg["LFO depth<br/>(x0.003)"]:::dsp
+    llg -.->|"delayTime"| ldl
+    lLEN(["FLANGER_LENGTH"]):::csn -.->|"delayTime"| ldl
+    lFB(["FLANGER_FEEDBACK"]):::csn -.->|"gain"| lfb
+    lRATE(["FLANGER_RATE"]):::csn -.->|"frequency"| llfo
+    lMIX(["MIX"]):::csn -.-> lwet
+    lMIX -.->|"via inverter"| ldry
+    lBYP(["BYPASS"]):::csn -.-> lbdry
+    lBYP -.->|"via inverter"| lbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **FLANGER_LENGTH as the `delayTime` base value** (`delayTime.value`, or a direct schedule), with the LFO still
+   connected on top; Web Audio adds a connected signal to the param's own value, which is exactly what the
+   constant source does today. *Same sound.*
+2. **Bake the fixed 0.003 depth into the oscillator** with a `PeriodicWave` of peak 0.003
+   (`disableNormalization: true`, see [TREMOLO](#tremolo)), removing the depth gain. *Same sound* (confirm by render).
+3. **Direct schedules** on the feedback gain and `lfo.frequency`. *Same sound.*
+4. **Shared wrapper.** *Same sound.*
+5. Optional, **changes the sound**: give the delay its own small worklet or move the feedback out of the Web
+   Audio cycle so short lengths aren't clamped to 2.9 ms. Real flangers sweep down to well under 1 ms; this one
+   can't. Not an efficiency change.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    lin["input"]:::wrap --> ldl["delay<br/>delayTime.value = LENGTH"]:::ar
+    ldl --> lwet["wet gain"]:::js --> lout["out"]:::wrap
+    lin --> ldry["dry gain"]:::js --> lout
+    ldl --> lfb["feedback gain<br/>(scheduled)"]:::js --> ldl
+    llfo(["LFO oscillator<br/>peak 0.003 (PeriodicWave)<br/>frequency scheduled"]):::csn -.->|"delayTime (adds)"| ldl
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 7 nodes, 1 running source (the LFO), ~0.93 ms/s (from 2.9).**
