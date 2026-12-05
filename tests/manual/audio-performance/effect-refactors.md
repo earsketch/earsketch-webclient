@@ -1093,3 +1093,123 @@ flowchart LR
 
 **After: 1-3 biquads, plus the 4-node wrapper only when MIX or BYPASS is used; 0 sources; ~0.6 ms/s for one
 band, ~1.8-2.0 for three (from 4.2).**
+
+---
+
+## REVERB
+
+**Today: 57 nodes, 8 sources, 11.7 ms/s, the second most expensive effect. 2.2% of calls; 11% ramps.**
+
+Freeverb-style: the input is split to two channels, 4 lowpass-feedback comb filters per channel (fixed delay,
+lowpass at REVERB_DAMPFREQ with Q 0.15, feedback gain from REVERB_TIME, 0-0.8), then 4 allpass biquads per
+channel, a merger, and a 200 Hz highpass. REVERB_TIME and REVERB_DAMPFREQ each fan out to all 8 combs, so 16
+parameters inside the reverb are driven at audio rate. The Freeverb input also connects straight to its own
+output, so the "wet" signal already contains the dry signal (at MIX 1, the default, you hear dry + reverb).
+
+Unlike most effects, 37 of the 57 nodes are real DSP, so plumbing is only ~28% of the cost (experiment 7).
+
+Dead code found while reading (removing it is *same sound*):
+- `reverb.roomSize = 0.1` and `reverb.dampening = 3000` set plain JavaScript properties nothing reads.
+- The right channel's allpass frequencies add `23 / 48000` **Hz** (0.0005 Hz). In Freeverb, 23 is a stereo spread
+  in *samples* of delay; here it does nothing, so the left and right allpass chains are identical.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    inp["input"]:::wrap --> fvIn["freeverb in<br/>(2 ch)"]:::dsp
+    inp --> dryL["dryLevel"]:::ar
+    inp --> bypDry["bypassDry"]:::ar
+    fvIn --> split["splitter"]:::dsp
+    fvIn --> fvOut["freeverb out"]:::dsp
+    subgraph combs["8 comb filters (4 per channel): 24 nodes"]
+        d["delay<br/>(fixed time)"]:::dsp --> lp["lowpass"]:::ar --> fb["feedback gain"]:::ar --> d
+    end
+    split --> d
+    d --> apL["4 allpass L"]:::dsp
+    d --> apR["4 allpass R"]:::dsp
+    apL --> merge["merger"]:::dsp
+    apR --> merge
+    merge --> hp["highpass"]:::dsp --> fvOut
+    fvOut --> wetL["wetLevel"]:::ar --> byp["bypass (wet)"]:::ar
+    dryL --> byp
+    byp --> out["out"]:::wrap
+    bypDry --> out
+    DAMP(["REVERB_DAMPFREQ<br/>2 sources + gate"]):::csn -.->|x8| lp
+    TIME(["REVERB_TIME<br/>2 sources + gate"]):::csn -.->|x8| fb
+    MIX(["MIX<br/>2 sources + gate + inverter"]):::csn -.-> wetL
+    MIX -.-> dryL
+    BYP(["BYPASS<br/>2 sources + gate + inverter"]):::csn -.-> bypDry
+    BYP -.-> byp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+REVERB has already been worked through on `audio-perf-fix-reverb-worklet-bus` (see `process.md` there). Offline
+cost per track, 20 tracks (`bench/reverb-bench.html`):
+
+| Option | ms/s per track | % of today | Nodes per track | Sound |
+|---|---|---|---|---|
+| Today: native Freeverb per track | 12.0 | 100% | 57 | reference |
+| Native, TIME/DAMPFREQ scheduled directly on the 16 comb params | | ~80% | ~45 | same |
+| Native, direct params + half the combs | | ~60% | | changes |
+| **A. Worklet REVERB per track** | 6.7 | 55% | 21 | same (-48 dB vs native) |
+| **B. Shared bus, native reverb, real sends** | 1.57 | 13% | 17.9 | same* |
+| **A + B. Shared bus, worklet reverb** | 1.35 | 11% | 16.1 | same* |
+| Shared bus, plain gain sends (the shared wrapper above) | 0.42 | 4% | 2.1 | same* |
+
+\* A shared bus is exact for tracks with the same REVERB_TIME and REVERB_DAMPFREQ envelopes, because the reverb is
+linear and time-invariant for fixed parameters: reverb(a) + reverb(b) = reverb(a + b). Tracks with different
+settings need separate buses.
+
+In real time (`stress.py`), the worklet raised the reverb track limit from ~45 to ~180 tracks with loop off, and
+the shared bus to ~300-350.
+
+1. **Worklet REVERB** (`src/audio/worklets/reverb.js` on that branch): one node reproducing the native graph
+   sample-aligned, including the 128-frame cycle latency in the combs, with an idle skip once the tail is below
+   -120 dB. *Same sound* to -48 dB.
+2. **Shared bus per distinct (REVERB_TIME, REVERB_DAMPFREQ) envelope.** Each track keeps only its send (MIX and
+   BYPASS), and the bus holds one reverb. *Same sound* for matching settings.
+3. **Shared wrapper on the sends.** With the bus in place, the send's plumbing is most of what's left
+   (~1.0 of 1.35 ms/s); plain gain sends get it to 0.42. *Same sound.*
+4. Remove the dead code listed above. *Same sound.*
+5. Optional, **changes the sound**: restore Freeverb's real stereo spread (23 samples of extra delay on the right
+   channel), or replace the biquad allpasses with true Schroeder allpass delays for more diffusion. Either is
+   easy inside the worklet.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    subgraph A["A. Per track: worklet"]
+        ain["input"]:::wrap --> arv["reverb AudioWorklet<br/>8 combs + 8 allpass + highpass<br/>feedback, damping scheduled<br/>idle skip"]:::dsp --> aout["out"]:::wrap
+    end
+    subgraph B["B. Shared bus (A + B)"]
+        t1["track 1"]:::wrap --> s1["send gain<br/>MIX·(1-BYPASS)"]:::js
+        t2["track 2"]:::wrap --> s2["send gain"]:::js
+        tn["track n"]:::wrap --> sn["send gain"]:::js
+        s1 --> bus["bus: one reverb worklet<br/>per distinct TIME/DAMPFREQ"]:::dsp
+        s2 --> bus
+        sn --> bus
+        bus --> mix["mix"]:::wrap
+        t1 -->|"dry"| mix
+        t2 -->|"dry"| mix
+        tn -->|"dry"| mix
+    end
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    style A fill:none,stroke:#9ca3af
+    style B fill:none,stroke:#9ca3af
+```
+
+**After: per track, 1 node (MIX at 1) to 5 (wet/dry wrapper) and ~6.5 ms/s; on a shared bus, ~2 nodes and
+~0.4 ms/s per track plus one reverb per distinct setting.**
