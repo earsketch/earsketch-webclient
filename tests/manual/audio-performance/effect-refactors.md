@@ -205,3 +205,55 @@ Experiment 7 measured what steps 1-2 alone save: ~100% of VOLUME's cost and ~28%
 
 The per-effect "after" diagrams below show the full 4-node wrapper. The node counts in the summary use it too, so
 they are the worst case for effects whose MIX is left at its default of 1.
+
+---
+
+## VOLUME
+
+**Today: 12 nodes, 4 always-running sources, 0.8 ms/s. 80% of all `setEffect` calls; 75% of them ramps.**
+
+One gain of real work. Everything else is the BYPASS crossfade and the two parameters (GAIN, BYPASS). Experiment
+9 adds it up exactly: 8 gains x ~0.07 + 4 sources x 0.05 = 0.76 ms/s against 0.77 measured. All of it is overhead.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    vin["input"]:::wrap --> vgain["volume gain"]:::ar --> vwet["bypass (wet)"]:::ar --> vout["out"]:::wrap
+    vin --> vdry["bypassDry"]:::ar --> vout
+    vGAIN(["GAIN"]):::csn -.-> vgain
+    vBYP(["BYPASS"]):::csn -.-> vdry
+    vBYP -.->|"via inverter"| vwet
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **One gain node, scheduled directly.** GAIN ramps go straight onto `gain`. *Same sound.*
+2. **Fold BYPASS into the same gain.** With BYPASS = b and GAIN = g, today's output is `b·x + (1-b)·g·x`, so a
+   single gain of **b + (1-b)·g** is identical. Exact whenever b and g don't ramp at the same time (BYPASS is
+   almost always a step). *Same sound.*
+3. **No node at all at unity.** GAIN at 0 dB and no BYPASS for the whole play range: leave the effect out of the
+   chain. *Same sound.*
+4. Optional: when VOLUME is the first effect on a track, its gain could be scheduled on the track gain that
+   `playTrack` already creates (`common.ts`), saving the last node. Mute currently writes `trackGain.gain.value = 0`,
+   which scheduled automation would override, so mute would have to move to its own gain. Probably not worth it.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    vin["previous node"]:::wrap --> vgain["volume gain<br/>b + (1-b)·GAIN<br/>(scheduled)"]:::js --> vnext["next node"]:::wrap
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 1 node (0 at unity), 0 sources, ~0.06 ms/s (from 0.8).** The biggest win in this document in practice,
+because VOLUME is on most tracks: a 20-track project with VOLUME everywhere drops 220 nodes and 80 running sources.
