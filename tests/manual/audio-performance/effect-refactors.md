@@ -366,3 +366,62 @@ flowchart LR
 
 **After: 1 node, 0 sources, ~2.0 ms/s (from 2.4).** A small saving: COMPRESSOR is cheap in nodes but the native
 compressor costs about 3 biquads.
+
+---
+
+## DISTORTION
+
+**Today: 17 nodes, 4 sources, 1.4 ms/s. 3.1% of calls (third most used); 13% ramps.**
+
+A fixed pre-gain (x3), a waveshaper, and a fixed make-up gain (x (1/3)^0.6 ≈ 0.517). DISTO_GAIN is an alias for
+MIX (`this.parameters.DISTO_GAIN = this.parameters.MIX`), so the amount of distortion never changes; only the
+wet/dry balance does. The 22,050-point curve is recomputed in JavaScript every time the effect is built (every
+Play, seek and loop pass).
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    xin["input"]:::wrap --> xpre["preGain<br/>(x3)"]:::dsp --> xws["waveshaper"]:::dsp --> xpost["postGain"]:::dsp
+    xpost --> xwet["wetLevel"]:::ar --> xbyp["bypass (wet)"]:::ar --> xout["out"]:::wrap
+    xin --> xdry["dryLevel"]:::ar --> xbyp
+    xin --> xbdry["bypassDry"]:::ar --> xout
+    xMIX(["MIX<br/>(= DISTO_GAIN)"]):::csn -.-> xwet
+    xMIX -.->|"via inverter"| xdry
+    xBYP(["BYPASS"]):::csn -.-> xbdry
+    xBYP -.->|"via inverter"| xbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Fold both fixed gains into the curve.** The waveshaper clamps its input to [-1, 1] and interpolates linearly
+   between curve points, so `post · curve(clamp(3x))` can be baked into a new curve over [-1, 1]. With
+   `3·(N-1) + 1` points (66,148 for today's N = 22,050) every old curve point and both clamp corners land on a new
+   point, so the result matches to float rounding. *Same sound* (confirm with a render comparison).
+2. **Compute the curve once** at module load and reuse it (the `curve` setter copies the array, so sharing is
+   safe). Saves ~22k-66k iterations of JavaScript per DISTORTION per Play.
+3. **Shared wrapper.** MIX defaults to 0.5, so DISTORTION almost always needs both wet and dry gains. *Same sound.*
+4. Optional, **changes the sound**: make DISTO_GAIN control the drive (pick one of a few precomputed curves, or
+   a pre-gain before the waveshaper) instead of duplicating MIX. That is what the name promises; the comment in
+   `effects.ts` already flags the alias as something to remove.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    xin["input"]:::wrap --> xws["waveshaper<br/>(gains baked into curve,<br/>curve computed once)"]:::dsp --> xwet["wet gain<br/>w (scheduled)"]:::js --> xout["out"]:::wrap
+    xin --> xdry["dry gain<br/>1 - w (scheduled)"]:::js --> xout
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 5 nodes, 0 sources, ~0.42 ms/s (from 1.4).**
