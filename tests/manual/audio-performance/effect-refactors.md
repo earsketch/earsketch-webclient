@@ -617,3 +617,63 @@ flowchart LR
 
 **After: 5 nodes, or 1 (the biquad) with MIX at 1 and no BYPASS; 0 sources; ~0.6-0.8 ms/s (from 2.1); while
 sweeping ~2.0-2.2 a-rate or ~0.6-1.0 k-rate.**
+
+---
+
+## DELAY
+
+**Today: 22 nodes, 8 sources, 1.8 ms/s. 7.3% of calls, the second most used effect; 5% ramps.**
+
+A delay line with a feedback gain in a loop. DELAY_TIME (ms) goes to `delayTime`, DELAY_FEEDBACK (dB) to the
+feedback gain. MIX defaults to 0.5. Almost every DELAY is set once and left alone.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    din["input"]:::wrap --> ddl["delay"]:::ar
+    ddl --> dwet["wetLevel"]:::ar --> dbyp["bypass (wet)"]:::ar --> dout["out"]:::wrap
+    din --> ddry["dryLevel"]:::ar --> dbyp
+    din --> dbdry["bypassDry"]:::ar --> dout
+    ddl --> dfb["feedback gain"]:::ar --> ddl
+    dTIME(["DELAY_TIME"]):::csn -.->|"delayTime"| ddl
+    dFB(["DELAY_FEEDBACK"]):::csn -.->|"gain"| dfb
+    dMIX(["MIX"]):::csn -.-> dwet
+    dMIX -.->|"via inverter"| ddry
+    dBYP(["BYPASS"]):::csn -.-> dbdry
+    dBYP -.->|"via inverter"| dbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Plain values / direct schedules** on `delayTime` and the feedback gain. A constant `delayTime` lets the
+   delay read at a fixed offset instead of interpolating a position every sample. DELAY_FEEDBACK is in dB, so a
+   ramp in dB is not a linear ramp in gain: schedule it as today's code effectively does (the dB value is
+   converted per envelope point and ramped linearly in gain), which keeps it identical. *Same sound.*
+2. **Shared wrapper**, with both wet and dry gains (MIX defaults to 0.5). *Same sound.*
+3. Bug found while reading, **changes the sound** for affected scripts: the `DelayNode` is created with the
+   default 1 s maximum, but DELAY_TIME accepts up to 4,000 ms, so anything above 1,000 ms is silently clamped to
+   1 s. Pass `maxDelayTime` as the largest DELAY_TIME in the envelope (rounded up), which also avoids allocating a
+   4 s buffer when a script only asks for 300 ms.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    din["input"]:::wrap --> ddl["delay<br/>delayTime: plain value<br/>maxDelayTime from envelope"]:::js
+    ddl --> dwet["wet gain"]:::js --> dout["out"]:::wrap
+    din --> ddry["dry gain"]:::js --> dout
+    ddl --> dfb["feedback gain<br/>(plain value)"]:::js --> ddl
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 6 nodes, 0 sources, ~0.5 ms/s (from 1.8).** Worth doing early: DELAY is the second most common effect.
