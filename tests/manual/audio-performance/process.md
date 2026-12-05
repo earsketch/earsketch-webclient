@@ -636,3 +636,24 @@ OfflineAudioContext, 30 s at 44.1 kHz, median of 5.
   `checkOverlap` removes overlapped ones.
 
 Findings and proposed changes: `clip-playback.md`.
+
+## 2026-12-04: Experiment 12, clip sources while looping
+
+New page `bench/loop-bench.html`: uses `OfflineAudioContext.suspend()` to create clip sources at the render times
+each strategy would, so waiting time is counted from when the player would really create a source. Raw numbers
+in `bench/loop-results-2026-12-04-mac.json` (Apple Silicon Mac, Chromium 147).
+
+| Strategy | 8 s loop, 512 clips/pass | 64 s loop, 1,024 clips/pass |
+|---|---|---|
+| Today (main and loop-graph branch): whole next pass at each pass start | 48.8 ms/s | 78.8 ms/s |
+| Lookahead 3 s window / 1 s tick | 14.4 | 6.0 |
+| Lookahead 1 s / 0.25 s | 7.9 | 4.2 |
+| Pre-mixed loop buffer, 1 looping source per track | 2.8 (45 MB, 20 ms mix-down) | 2.6 (361 MB, 145 ms) |
+
+- New sources every pass are required (a source can only be started once) and cheap; scheduling the whole next
+  pass when the current one starts is what costs (~1.5 passes of sources waiting at any time).
+- Lookahead wrapping at the loop end removes 70-95%. Pre-mixing saves a little more but costs too much memory.
+- Risk to check: a re-run blocks the main thread ~0.6-1.2 s (experiment 5) while looping; the lookahead window
+  must cover it, or the player tops up before the run.
+
+Write-up: `clip-playback.md`, "Looping".

@@ -15,7 +15,7 @@ Clip scheduling, metronome and mute costs: `clip-playback.md` (9-11).
 | 6 | Effect plumbing (~3 always-running nodes per param) | Set params by value; build automation sources only for automated params; drop per-effect bypass/MIX wrappers when unused. | Exp 2, 7, 9; `effect-graph.md` section 7 |
 | 7 | Run time dominated by time-stretching | Skip slicing/stretching clips that are fully overlapped; then stretch each sound once per tempo and slice the result. | Exp 5 |
 | 8 | Some effects are inherently expensive (PITCHSHIFT, REVERB, PHASER, CHORUS) | Only if still needed after 1-6: cheaper PITCHSHIFT worklet, smaller REVERB (fewer combs or convolution). | Exp 2, 9; `effect-graph.md` stage 4 |
-| 9 | Every clip is scheduled at Play; waiting sources cost ~0.07 ms/s each (100 measures x 16 tracks: ~14% of a core) | Lookahead clip scheduler (3 s window); wrap at loop end instead of scheduling the next pass early. | Exp 11; `clip-playback.md` finding 1 |
+| 9 | Every clip is scheduled at Play; waiting sources cost ~0.07 ms/s each (100 measures x 16 tracks: ~14% of a core) | Lookahead clip scheduler (2-3 s window, top up before a run); wrap at loop end instead of scheduling the next pass early (loop: 49 → 8-14 ms/s). | Exp 11, 12; `clip-playback.md` finding 1 |
 | 10 | Metronome schedules 4 clicks per measure while off, and in export | Skip track 0 clips when the metronome is off and in `renderBuffer`. | Exp 11; `clip-playback.md` finding 2 |
 | 11 | Muted tracks keep ~24% of their effect cost | Disconnect a muted track's effect chain; reconnect on unmute. | Exp 11; `clip-playback.md` finding 3 |
 

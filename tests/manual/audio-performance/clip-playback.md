@@ -15,6 +15,7 @@ Contents:
 - [Already covered elsewhere](#already-covered-elsewhere)
 - [How clip playback works today](#how-clip-playback-works-today)
 - [Measurements](#measurements)
+- [Looping: should every pass get new clip sources?](#looping-should-every-pass-get-new-clip-sources)
 - [Findings](#findings), most promising first
 - [Summary](#summary)
 
@@ -151,6 +152,77 @@ None of these matter next to a run's ~600-1200 ms (experiment 5).
 
 ---
 
+## Looping: should every pass get new clip sources?
+
+Only the clip sources are discussed here (the effect graph per pass is `plan-loop-graph.md`'s subject, solved on
+`audio-perf-fix-loop-graph`).
+
+### What happens today
+
+On `main`, each pass's `playStart` timer calls `play()` for the next pass, which creates a source for every clip
+in the loop region, starting one full pass later. The loop-graph branch does the same with `schedulePass`: no new
+effects, but the whole next pass of sources still gets created when the current pass starts. So at any moment
+the context holds the rest of the current pass plus all of the next one: on average **1.5 passes of sources**,
+most of them waiting.
+
+### New sources every pass are unavoidable, and fine
+
+An `AudioBufferSourceNode` can only be started once (a second `start()` throws), so a clip that plays in every
+pass needs a new node every pass unless its audio is looped natively. That is how the API is meant to be used:
+sources are cheap fire-and-forget objects (15 ms of main thread per 2,000), and finished ones cost nothing on the
+audio thread. **Creating new sources each pass isn't the problem; creating them a whole pass early is.**
+
+### Three ways to play a loop's clips, measured
+
+`bench/loop-bench.html` uses `OfflineAudioContext.suspend()` to create sources at the render times each strategy
+would, so a waiting source is only counted from when the player would really create it. Same clips in every case
+(the "sources created" totals match). Apple Silicon Mac, Chromium 147; raw numbers in
+`bench/loop-results-2026-12-04-mac.json`.
+
+| Strategy | 8 s loop (4 measures), 16 tracks × 32 clips per pass, 4 passes | 64 s loop (whole song), 16 tracks × 64 clips, 2 passes |
+|---|---|---|
+| Today: whole next pass at each pass start | 48.8 ms/s | 78.8 ms/s |
+| Lookahead, 3 s window, 1 s tick | 14.4 ms/s | 6.0 ms/s |
+| Lookahead, 1 s window, 0.25 s tick | 7.9 ms/s | 4.2 ms/s |
+| Pre-mixed: each track's pass mixed into one buffer, 1 looping source per track | 2.8 ms/s | 2.6 ms/s |
+| Pre-mix cost: JS mix-down / memory | 20 ms / 45 MB | 145 ms / 361 MB |
+
+- **Today's loop costs 4-6.5 REVERBs' worth of audio thread on clip sources alone** for these sizes, for the
+  whole time it loops, and more with a longer loop region (more of it waits).
+- **Lookahead removes 70-95% of it.** What's left scales with clips per second, not with loop length: the short
+  loop has 64 clips/s and keeps ~14 ms/s with a 3 s window; the song has 16 clips/s and keeps 6 ms/s.
+- **Pre-mixing is the cheapest to play but not worth it.** It saves only 2-11 ms/s more than lookahead, and it
+  costs a mix-down on every re-run, 45 MB for a 4-measure, 16-track loop and 361 MB for a 64 s one (about half the whole
+  audio cache budget `plan-clip-cache.md` gives a 2 GB Chromebook). It also has to be redone when the loop selection
+  changes, and needs a separate path for the first, partial pass. Not recommended.
+
+Plan-loop-graph's option A (build the next pass ~1.5 s before it starts) sits in between: it removes the next pass
+but keeps the current pass's waiting sources (on average half a pass), so it still grows with the loop length.
+
+### Recommendation: lookahead that wraps at the loop end
+
+Use finding 1's scheduler for loops too: the cursor wraps from the loop end to the loop start, with the pass's
+start time added. A loop is then the same code path as plain playback, and there's never a "next pass" object.
+
+- **A short loop inside the window** (e.g. a 1-measure, 2 s loop with a 3 s window): the tick wraps more than once.
+  Each wrap creates the sources for one more pass, as today but only a window ahead.
+- **Window size**: the table shows a 1 s window costs about half a 3 s one. But the window must cover the
+  longest main-thread block, and **live coding blocks the main thread while it loops**: a re-run spends
+  ~0.6-1.2 s in Skulpt and `postRun` (experiment 5; less with the time-stretch worker). Today the next pass is
+  scheduled a whole pass ahead, so a re-run can never starve it; a 1 s lookahead could. So:
+  - Default to a ~2 s window and a 0.5 s tick.
+  - Before a run starts (`runner.run`), ask the player to top up to the end of the current pass or 5 s,
+    whichever is sooner, so the run's block can't cause a gap. The re-run's handover then replaces those sources
+    at the next bar, as today.
+  - Measure how long the main thread is actually blocked during a re-run (longest single task, not total busy
+    time) before settling the numbers.
+- **Seek, loop selection changes, loop on/off**: today these stop the graph at the next bar and build a new one.
+  With lookahead the old graph's waiting sources are at most a window's worth, so the handover also gets cheaper.
+- **Timing**: start times are the same numbers as today (`waStartTime + offset`), so passes stay sample-accurate
+  and seamless. The `ended` bookkeeping on the loop-graph branch keeps working unchanged.
+
+---
+
 ## Findings
 
 Each finding says what the code does, why it costs, what to change, whether the change can alter the sound,
@@ -172,13 +244,15 @@ when Play, seek or re-run also builds new effect graphs. Main-thread cost is sma
 by start), and on a timer create sources only for clips that start within the next few seconds.
 
 - Window and tick: background tabs clamp timers to 1 s (tabs playing audio are exempt from Chrome's intensive
-  throttling, but not from the 1 s clamp). A 3 s window checked every 0.5-1 s stays ahead of that, and keeps
-  waiting sources to a few seconds' worth.
+  throttling, but not from the 1 s clamp). A 2-3 s window checked every 0.5 s stays ahead of that, and keeps
+  waiting sources to a few seconds' worth (window size trade-offs under Looping).
 - Clips already playing at the play position are started immediately with an offset, as today.
 - Seek, re-run and loop handover already work by stopping one graph at time `T` and starting another; the new
   scheduler's cursor starts at `T`.
 - Loop passes: when the cursor reaches the loop end, it wraps to the loop start at the pass time. The next pass
-  then never exists ahead of time, which also replaces `schedulePass` on the loop-graph branch.
+  then never exists ahead of time, which also replaces `schedulePass` on the loop-graph branch. Measured and
+  discussed in [Looping](#looping-should-every-pass-get-new-clip-sources): 70-95% less clip-source cost while
+  looping, and a top-up before each run so a re-run's main-thread block can't starve the scheduler.
 - The offline renderer (`renderBuffer`) keeps scheduling everything at once: it has no real time and no timers,
   and its waiting cost only makes export slower.
 - If a tick finds a clip whose start has already passed (the tab was frozen), start it with the right offset and
@@ -329,7 +403,7 @@ Measured or obviously small; listed so they aren't rediscovered.
 
 | # | Change | Saves (measured or estimated) | Sound | Effort |
 |---|---|---|---|---|
-| 1 | Lookahead clip scheduler | ~0.07 ms/s per waiting source: 26-138 ms/s at Play for typical to large songs; a full pass in loop mode | same | medium |
+| 1 | Lookahead clip scheduler, wrapping at the loop end | ~0.07 ms/s per waiting source: 26-138 ms/s at Play for typical to large songs; 70-95% of clip-source cost while looping (49 → 8-14 ms/s for a 4-measure, 16-track loop) | same | medium |
 | 2 | Don't schedule metronome clicks while it's off; never in export | 9-28 ms/s at Play | same | small |
 | 3 | Disconnect muted tracks' effect chains | ~24% of each muted chain's cost | same (muted tails cut) | small |
 | 4 | Remove overlapped clips before slicing and stretching | ~72% of stretch time on overlap-heavy scripts | same | small |
