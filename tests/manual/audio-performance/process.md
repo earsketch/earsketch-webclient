@@ -611,3 +611,28 @@ Listening files (scratchpad, not committed): the 4-sound mix through the live pa
   3. Give the mix headroom, e.g. a mix gain of 1/sqrt(N tracks) or a fixed -6 dB. Simpler, but it makes
      single-track scripts quieter, and stacked identical sounds still clip.
   4. Show a clip indicator or meter in the DAW so students can see why it sounds bad.
+
+## 2026-12-04: Experiment 11, clip scheduling cost
+
+New page `bench/clip-bench.html` (standalone Web Audio, runs from `file://`), run headed in Playwright's
+Chromium 147 on an Apple Silicon Mac; raw numbers in `bench/clip-results-2026-12-04-mac.json`. Render cases:
+OfflineAudioContext, 30 s at 44.1 kHz, median of 5.
+
+| Case | ms/s of audio |
+|---|---|
+| Baseline, 1 looping source | 0.25 |
+| + 2,000 sources waiting for a start time after the render | 138 |
+| + 2,000 sources that finished in the first 0.5 s | 2.4 |
+| 2,000 sources back to back (song-like) | 71 |
+| 40 chains of 8 param-driven biquads: playing / muted (gain 0 before) / muted + disconnected | 267 / 65 / 1.4 |
+
+- **A connected `AudioBufferSourceNode` waiting for its start time costs ~0.07 ms/s until it starts** (linear;
+  200 sources gave the same per-source cost). ~175 waiting sources = one REVERB. Since `playClip` schedules every
+  clip at Play (and a whole loop pass early), this is up to ~14% of a core for a 100-measure, 16-track song.
+- The muted metronome (4 clicks per measure, scheduled even when off) is part of that.
+- Muting keeps ~24% of a param-driven chain's cost; disconnecting removes all of it.
+- Main-thread costs (creating 2,000 sources: 15 ms; per-source timers, splices, `checkOverlap`) are negligible.
+- Code reading also confirmed the experiment 5 open question: `fixClips` slices and stretches every clip before
+  `checkOverlap` removes overlapped ones.
+
+Findings and proposed changes: `clip-playback.md`.
