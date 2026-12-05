@@ -290,17 +290,17 @@ flowchart LR
         gDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1.0 (0 dB)"]):::src
         gAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1.0<br/>once scheduled"]):::srcJs ==> gGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
     end
-    gDef -.->|"gain"| vgain
-    gGate -.->|"gain"| vgain
+    gDef -.->|"gain.value"| vgain
+    gGate -.->|"gain.value"| vgain
     subgraph BYPp["BYPASS Parameter: 3 Nodes"]
         bDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
         bAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then b<br/>once scheduled"]):::srcJs ==> bGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
     end
-    bDef -.->|"gain"| vdry
-    bGate -.->|"gain"| vdry
+    bDef -.->|"gain.value"| vdry
+    bGate -.->|"gain.value"| vdry
     bDef ==> inv["<i>GainNode</i><br/>Inverter<br/>Gain = -1"]:::wrap
     bGate ==> inv
-    inv -.->|"gain (adds -b to 1)"| vwet
+    inv -.->|"gain.value"| vwet
     vin -->|"only when every automated<br/>param is DAW-bypassed"| vout
     style GAINp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     style BYPp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
