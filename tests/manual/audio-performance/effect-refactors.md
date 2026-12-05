@@ -21,23 +21,50 @@ Contents:
   [EQ3BAND](#eq3band), [REVERB](#reverb), [CHORUS](#chorus)
 - [Summary](#summary)
 
-Diagram legend, used throughout (same as `effect-graph.md`, plus one style for parameters set from JavaScript):
+Diagram legend, used throughout (the same in `effect-graph.md` and `effect-refactors.md`):
 
 ```mermaid
 flowchart LR
-    dsp["DSP node: does the actual audio work"]:::dsp
-    wrap["Wrapper gain: bypass / wet-dry plumbing"]:::wrap
-    csn(["ConstantSourceNode or LFO: always running"]):::csn
-    ar["Node whose parameter is driven at audio rate"]:::ar
-    js["Parameter scheduled directly from JavaScript"]:::js
-    dsp -->|"solid: audio"| wrap
-    csn -.->|"dotted: control signal into a parameter"| ar
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    subgraph legFill["Fill: what the node is"]
+        direction LR
+        f1["DSP node"]:::dsp
+        f2["Wrapper or routing<br/>(bypass, wet/dry, inverter,<br/>effect input/out, neighbours)"]:::wrap
+        f3(["Source node<br/>(ConstantSourceNode, LFO)"]):::src
+    end
+    subgraph legBorder["Border: how its parameters are set"]
+        direction LR
+        b1["thin: fixed, or no parameters"]:::dsp
+        b2["thick red: driven by a signal<br/>at audio rate"]:::dspAr
+        b3["thick green: plain value or<br/>scheduled from JavaScript"]:::dspJs
+        b4["dashed: built only<br/>under some condition"]:::dspJsOpt
+    end
+    subgraph legEdges["Edges"]
+        direction LR
+        e1["node"]:::wrap -->|"solid: audio"| e2["node"]:::wrap
+        e3(["source"]):::src -.->|"dotted: control signal<br/>into a parameter"| e4["node"]:::dspAr
+    end
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    style legFill fill:none,stroke:#9ca3af
+    style legBorder fill:none,stroke:#9ca3af
+    style legEdges fill:none,stroke:#9ca3af
 ```
+
+- Fill and border are independent: a red-bordered grey box is a wet/dry or bypass gain driven at audio rate, a
+  green-bordered blue box is a filter whose parameters are set from JavaScript.
+- Red wins over green: a node with a plain base value plus an LFO connected on top (a chorus or flanger delay,
+  a phaser allpass) has a red border.
+- One box is one node, except: an orange box labeled "(3 nodes)" is one `makeParam` parameter (2
+  `ConstantSourceNode`s + a gate gain), and boxes labeled with a count ("8 delays", "4 allpass L", "Effect 1 +
+  12-65 nodes") stand for that many.
 
 ---
 
@@ -142,18 +169,24 @@ config:
   layout: dagre
 ---
 flowchart LR
-    inp["input"]:::wrap --> dsp["effect DSP"]:::ar --> wetL["wetLevel"]:::ar --> byp["bypass (wet)"]:::ar --> out["out"]:::wrap
-    inp --> dryL["dryLevel"]:::ar --> byp
-    inp --> bypDry["bypassDry"]:::ar --> out
-    P(["each DSP parameter<br/>2 sources + gate"]):::csn -.-> dsp
-    MIX(["MIX<br/>2 sources + gate"]):::csn -.-> wetL
+    inp["input"]:::wrap --> dsp["effect DSP"]:::dspAr --> wetL["wetLevel"]:::wrapAr --> byp["bypass (wet)"]:::wrapAr --> out["out"]:::wrap
+    inp --> dryL["dryLevel"]:::wrapAr --> byp
+    inp --> bypDry["bypassDry"]:::wrapAr --> out
+    P(["each DSP parameter<br/>3 nodes: 2 sources + gate"]):::src -.-> dsp
+    MIX(["MIX<br/>3 nodes: 2 sources + gate"]):::src -.-> wetL
     MIX -.-> inv1["inverter (-1)"]:::wrap -.-> dryL
-    BYP(["BYPASS<br/>2 sources + gate"]):::csn -.-> bypDry
+    BYP(["BYPASS<br/>3 nodes: 2 sources + gate"]):::src -.-> bypDry
     BYP -.-> inv2["inverter (-1)"]:::wrap -.-> byp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **14 nodes and 4 always-running sources before any DSP, plus 3 nodes and 2 sources per DSP parameter.**
@@ -194,10 +227,18 @@ config:
   layout: dagre
 ---
 flowchart LR
-    inp["input"]:::wrap --> dsp["effect DSP<br/>(params: plain values<br/>or direct schedules)"]:::js --> wet["wet gain<br/>w = (1-BYPASS)·MIX"]:::js --> out["out"]:::wrap
-    inp --> dry["dry gain<br/>1 - w"]:::js --> out
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    inp["input"]:::wrap --> dsp["effect DSP<br/>(params: plain values<br/>or direct schedules)"]:::dspJs --> wet["wet gain<br/>w = (1-BYPASS)·MIX"]:::wrapJs --> out["out"]:::wrap
+    inp --> dry["dry gain<br/>1 - w"]:::wrapJs --> out
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **4 wrapper nodes (input, wet, dry, out) and 0 always-running sources, or 0-1 wrapper nodes when w is always 1.**
@@ -221,15 +262,21 @@ config:
   layout: dagre
 ---
 flowchart LR
-    vin["input"]:::wrap --> vgain["volume gain"]:::ar --> vwet["bypass (wet)"]:::ar --> vout["out"]:::wrap
-    vin --> vdry["bypassDry"]:::ar --> vout
-    vGAIN(["GAIN"]):::csn -.-> vgain
-    vBYP(["BYPASS"]):::csn -.-> vdry
+    vin["input"]:::wrap --> vgain["volume gain"]:::dspAr --> vwet["bypass (wet)"]:::wrapAr --> vout["out"]:::wrap
+    vin --> vdry["bypassDry"]:::wrapAr --> vout
+    vGAIN(["GAIN<br/>(3 nodes)"]):::src -.-> vgain
+    vBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> vdry
     vBYP -.->|"via inverter"| vwet
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -250,9 +297,17 @@ config:
   layout: dagre
 ---
 flowchart LR
-    vin["previous node"]:::wrap --> vgain["volume gain<br/>b + (1-b)·GAIN<br/>(scheduled)"]:::js --> vnext["next node"]:::wrap
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    vin["previous node"]:::wrap --> vgain["volume gain<br/>b + (1-b)·GAIN<br/>(scheduled)"]:::dspJs --> vnext["next node"]:::wrap
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 1 node (0 at unity), 0 sources, ~0.06 ms/s (from 0.8).** The biggest win in this document in practice,
@@ -274,18 +329,24 @@ config:
   layout: dagre
 ---
 flowchart LR
-    pin["input"]:::wrap --> pL["panLeft gain"]:::ar --> pm["merger<br/>(L, R)"]:::dsp
-    pin --> pR["panRight gain"]:::ar --> pm
-    pm --> pbyp["bypass (wet)"]:::ar --> pout["out"]:::wrap
-    pin --> pbdry["bypassDry"]:::ar --> pout
-    pBYP(["BYPASS"]):::csn -.-> pbdry
+    pin["input"]:::wrap --> pL["panLeft gain"]:::dspAr --> pm["merger<br/>(L, R)"]:::dsp
+    pin --> pR["panRight gain"]:::dspAr --> pm
+    pm --> pbyp["bypass (wet)"]:::wrapAr --> pout["out"]:::wrap
+    pin --> pbdry["bypassDry"]:::wrapAr --> pout
+    pBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> pbdry
     pBYP -.->|"via inverter"| pbyp
-    pLR(["LEFT_RIGHT"]):::csn -.-> ppl["prePanLeft<br/>(x -0.5)"]:::wrap -.->|"gain"| pL
+    pLR(["LEFT_RIGHT<br/>(3 nodes)"]):::src -.-> ppl["prePanLeft<br/>(x -0.5)"]:::wrap -.->|"gain"| pL
     pLR -.-> ppr["prePanRight<br/>(x 0.5)"]:::wrap -.->|"gain"| pR
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -305,12 +366,22 @@ config:
   layout: dagre
 ---
 flowchart LR
-    pin["input"]:::wrap --> pL["panLeft gain<br/>0.5 - 0.5·LR (scheduled)"]:::js --> pm["merger<br/>(L, R)"]:::dsp --> pout["next node"]:::wrap
-    pin --> pR["panRight gain<br/>0.5 + 0.5·LR (scheduled)"]:::js --> pm
-    pin2["input"]:::wrap -.->|"or (changes sound)"| sp["StereoPannerNode<br/>pan = LR"]:::js
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    pin["input"]:::wrap --> pL["panLeft gain<br/>0.5 - 0.5·LR (scheduled)"]:::dspJs --> pm["merger<br/>(L, R)"]:::dsp --> pout["next node"]:::wrap
+    pin --> pR["panRight gain<br/>0.5 + 0.5·LR (scheduled)"]:::dspJs --> pm
+    subgraph alt["Or (changes the sound)"]
+        pin2["input"]:::wrap --> sp["StereoPannerNode<br/>pan = LR (scheduled)"]:::dspJs --> pout2["next node"]:::wrap
+    end
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    style alt fill:none,stroke:#9ca3af,stroke-dasharray:6 4
 ```
 
 **After: 4 nodes (input, 2 gains, merger), 0 sources, ~0.28 ms/s (from 1.1). With `StereoPannerNode`: 1 node.**
@@ -331,17 +402,23 @@ config:
   layout: dagre
 ---
 flowchart LR
-    cin["input"]:::wrap --> ccomp["compressor"]:::ar
-    ccomp --> cbyp["bypass (wet)"]:::ar --> cout["out"]:::wrap
-    cin --> cbdry["bypassDry"]:::ar --> cout
-    cBYP(["BYPASS"]):::csn -.-> cbdry
+    cin["input"]:::wrap --> ccomp["compressor"]:::dspAr
+    ccomp --> cbyp["bypass (wet)"]:::wrapAr --> cout["out"]:::wrap
+    cin --> cbdry["bypassDry"]:::wrapAr --> cout
+    cBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> cbdry
     cBYP -.->|"via inverter"| cbyp
-    cTHR(["COMPRESSOR_THRESHOLD"]):::csn -.->|"threshold"| ccomp
-    cRAT(["COMPRESSOR_RATIO"]):::csn -.->|"ratio"| ccomp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    cTHR(["COMPRESSOR_THRESHOLD<br/>(3 nodes)"]):::src -.->|"threshold"| ccomp
+    cRAT(["COMPRESSOR_RATIO<br/>(3 nodes)"]):::src -.->|"ratio"| ccomp
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -359,9 +436,17 @@ config:
   layout: dagre
 ---
 flowchart LR
-    cin["previous node"]:::wrap --> ccomp["compressor<br/>threshold, ratio: plain values<br/>or schedules"]:::js --> cout["next node"]:::wrap
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    cin["previous node"]:::wrap --> ccomp["compressor<br/>threshold, ratio: plain values<br/>or schedules"]:::dspJs --> cout["next node"]:::wrap
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 1 node, 0 sources, ~2.0 ms/s (from 2.4).** A small saving: COMPRESSOR is cheap in nodes but the native
@@ -385,17 +470,23 @@ config:
 ---
 flowchart LR
     xin["input"]:::wrap --> xpre["preGain<br/>(x3)"]:::dsp --> xws["waveshaper"]:::dsp --> xpost["postGain"]:::dsp
-    xpost --> xwet["wetLevel"]:::ar --> xbyp["bypass (wet)"]:::ar --> xout["out"]:::wrap
-    xin --> xdry["dryLevel"]:::ar --> xbyp
-    xin --> xbdry["bypassDry"]:::ar --> xout
-    xMIX(["MIX<br/>(= DISTO_GAIN)"]):::csn -.-> xwet
+    xpost --> xwet["wetLevel"]:::wrapAr --> xbyp["bypass (wet)"]:::wrapAr --> xout["out"]:::wrap
+    xin --> xdry["dryLevel"]:::wrapAr --> xbyp
+    xin --> xbdry["bypassDry"]:::wrapAr --> xout
+    xMIX(["MIX<br/>(= DISTO_GAIN)<br/>(3 nodes)"]):::src -.-> xwet
     xMIX -.->|"via inverter"| xdry
-    xBYP(["BYPASS"]):::csn -.-> xbdry
+    xBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> xbdry
     xBYP -.->|"via inverter"| xbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -417,11 +508,18 @@ config:
   layout: dagre
 ---
 flowchart LR
-    xin["input"]:::wrap --> xws["waveshaper<br/>(gains baked into curve,<br/>curve computed once)"]:::dsp --> xwet["wet gain<br/>w (scheduled)"]:::js --> xout["out"]:::wrap
-    xin --> xdry["dry gain<br/>1 - w (scheduled)"]:::js --> xout
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    xin["input"]:::wrap --> xws["waveshaper<br/>(gains baked into curve,<br/>curve computed once)"]:::dsp --> xwet["wet gain<br/>w (scheduled)"]:::wrapJs --> xout["out"]:::wrap
+    xin --> xdry["dry gain<br/>1 - w (scheduled)"]:::wrapJs --> xout
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 5 nodes, 0 sources, ~0.42 ms/s (from 1.4).**
@@ -441,19 +539,25 @@ config:
   layout: dagre
 ---
 flowchart LR
-    win["input"]:::wrap --> wbq["bandpass biquad"]:::ar
-    wbq --> wwet["wetLevel"]:::ar --> wbyp["bypass (wet)"]:::ar --> wout["out"]:::wrap
-    win --> wdry["dryLevel"]:::ar --> wbyp
-    win --> wbdry["bypassDry"]:::ar --> wout
-    wPOS(["WAH_POSITION"]):::csn -.->|"frequency"| wbq
-    wMIX(["MIX"]):::csn -.-> wwet
+    win["input"]:::wrap --> wbq["bandpass biquad"]:::dspAr
+    wbq --> wwet["wetLevel"]:::wrapAr --> wbyp["bypass (wet)"]:::wrapAr --> wout["out"]:::wrap
+    win --> wdry["dryLevel"]:::wrapAr --> wbyp
+    win --> wbdry["bypassDry"]:::wrapAr --> wout
+    wPOS(["WAH_POSITION<br/>(3 nodes)"]):::src -.->|"frequency"| wbq
+    wMIX(["MIX<br/>(3 nodes)"]):::src -.-> wwet
     wMIX -.->|"via inverter"| wdry
-    wBYP(["BYPASS"]):::csn -.-> wbdry
+    wBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> wbdry
     wBYP -.->|"via inverter"| wbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -473,10 +577,18 @@ config:
   layout: dagre
 ---
 flowchart LR
-    win["input"]:::wrap --> wbq["bandpass biquad<br/>frequency scheduled<br/>(optionally k-rate)"]:::js --> wwet["wet gain"]:::js --> wout["out"]:::wrap
-    win --> wdry["dry gain"]:::js --> wout
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    win["input"]:::wrap --> wbq["bandpass biquad<br/>frequency scheduled<br/>(optionally k-rate)"]:::dspJs --> wwet["wet gain"]:::wrapJs --> wout["out"]:::wrap
+    win --> wdry["dry gain"]:::wrapJs --> wout
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 5 nodes, 0 sources, ~0.8 ms/s (from 1.9); while sweeping ~2.2 a-rate or ~0.8-1.0 k-rate.**
@@ -504,19 +616,25 @@ config:
   layout: dagre
 ---
 flowchart LR
-    sin["input"]:::wrap --> sws["pitchshifter<br/>AudioWorklet"]:::ar
-    sws --> swet["wetLevel"]:::ar --> sbyp["bypass (wet)"]:::ar --> sout["out"]:::wrap
-    sin --> sdry["dryLevel"]:::ar --> sbyp
-    sin --> sbdry["bypassDry"]:::ar --> sout
-    sSH(["PITCHSHIFT_SHIFT"]):::csn -.->|"shift"| sws
-    sMIX(["MIX"]):::csn -.-> swet
+    sin["input"]:::wrap --> sws["pitchshifter<br/>AudioWorklet"]:::dspAr
+    sws --> swet["wetLevel"]:::wrapAr --> sbyp["bypass (wet)"]:::wrapAr --> sout["out"]:::wrap
+    sin --> sdry["dryLevel"]:::wrapAr --> sbyp
+    sin --> sbdry["bypassDry"]:::wrapAr --> sout
+    sSH(["PITCHSHIFT_SHIFT<br/>(3 nodes)"]):::src -.->|"shift"| sws
+    sMIX(["MIX<br/>(3 nodes)"]):::src -.-> swet
     sMIX -.->|"via inverter"| sdry
-    sBYP(["BYPASS"]):::csn -.-> sbdry
+    sBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> sbdry
     sBYP -.->|"via inverter"| sbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -551,11 +669,18 @@ config:
   layout: dagre
 ---
 flowchart LR
-    sin["input"]:::wrap --> sws["pitchshifter AudioWorklet<br/>shift: k-rate, scheduled<br/>idle skip while silent<br/>(optionally SIMD FFT)"]:::dsp --> swet["wet gain"]:::js --> sout["out"]:::wrap
-    sin --> sdry["dry gain"]:::js --> sout
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    sin["input"]:::wrap --> sws["pitchshifter AudioWorklet<br/>shift: k-rate, scheduled<br/>idle skip while silent<br/>(optionally SIMD FFT)"]:::dspJs --> swet["wet gain"]:::wrapJs --> sout["out"]:::wrap
+    sin --> sdry["dry gain"]:::wrapJs --> sout
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 5 nodes, 0 sources, ~17.2 ms/s while sounding (from 18.2), near zero while silent. Steps 3 and 5 are
@@ -576,20 +701,26 @@ config:
   layout: dagre
 ---
 flowchart LR
-    fin["input"]:::wrap --> fbq["lowpass biquad"]:::ar
-    fbq --> fwet["wetLevel"]:::ar --> fbyp["bypass (wet)"]:::ar --> fout["out"]:::wrap
-    fin --> fdry["dryLevel"]:::ar --> fbyp
-    fin --> fbdry["bypassDry"]:::ar --> fout
-    fFREQ(["FILTER_FREQ"]):::csn -.->|"frequency"| fbq
-    fRES(["FILTER_RESONANCE"]):::csn -.->|"Q"| fbq
-    fMIX(["MIX"]):::csn -.-> fwet
+    fin["input"]:::wrap --> fbq["lowpass biquad"]:::dspAr
+    fbq --> fwet["wetLevel"]:::wrapAr --> fbyp["bypass (wet)"]:::wrapAr --> fout["out"]:::wrap
+    fin --> fdry["dryLevel"]:::wrapAr --> fbyp
+    fin --> fbdry["bypassDry"]:::wrapAr --> fout
+    fFREQ(["FILTER_FREQ<br/>(3 nodes)"]):::src -.->|"frequency"| fbq
+    fRES(["FILTER_RESONANCE<br/>(3 nodes)"]):::src -.->|"Q"| fbq
+    fMIX(["MIX<br/>(3 nodes)"]):::src -.-> fwet
     fMIX -.->|"via inverter"| fdry
-    fBYP(["BYPASS"]):::csn -.-> fbdry
+    fBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> fbdry
     fBYP -.->|"via inverter"| fbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -609,10 +740,18 @@ config:
   layout: dagre
 ---
 flowchart LR
-    fin["input"]:::wrap --> fbq["lowpass biquad<br/>frequency, Q scheduled<br/>(optionally k-rate)"]:::js --> fwet["wet gain"]:::js --> fout["out"]:::wrap
-    fin --> fdry["dry gain"]:::js --> fout
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    fin["input"]:::wrap --> fbq["lowpass biquad<br/>frequency, Q scheduled<br/>(optionally k-rate)"]:::dspJs --> fwet["wet gain"]:::wrapJs --> fout["out"]:::wrap
+    fin --> fdry["dry gain"]:::wrapJs --> fout
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 5 nodes, or 1 (the biquad) with MIX at 1 and no BYPASS; 0 sources; ~0.6-0.8 ms/s (from 2.1); while
@@ -633,21 +772,27 @@ config:
   layout: dagre
 ---
 flowchart LR
-    din["input"]:::wrap --> ddl["delay"]:::ar
-    ddl --> dwet["wetLevel"]:::ar --> dbyp["bypass (wet)"]:::ar --> dout["out"]:::wrap
-    din --> ddry["dryLevel"]:::ar --> dbyp
-    din --> dbdry["bypassDry"]:::ar --> dout
-    ddl --> dfb["feedback gain"]:::ar --> ddl
-    dTIME(["DELAY_TIME"]):::csn -.->|"delayTime"| ddl
-    dFB(["DELAY_FEEDBACK"]):::csn -.->|"gain"| dfb
-    dMIX(["MIX"]):::csn -.-> dwet
+    din["input"]:::wrap --> ddl["delay"]:::dspAr
+    ddl --> dwet["wetLevel"]:::wrapAr --> dbyp["bypass (wet)"]:::wrapAr --> dout["out"]:::wrap
+    din --> ddry["dryLevel"]:::wrapAr --> dbyp
+    din --> dbdry["bypassDry"]:::wrapAr --> dout
+    ddl --> dfb["feedback gain"]:::dspAr --> ddl
+    dTIME(["DELAY_TIME<br/>(3 nodes)"]):::src -.->|"delayTime"| ddl
+    dFB(["DELAY_FEEDBACK<br/>(3 nodes)"]):::src -.->|"gain"| dfb
+    dMIX(["MIX<br/>(3 nodes)"]):::src -.-> dwet
     dMIX -.->|"via inverter"| ddry
-    dBYP(["BYPASS"]):::csn -.-> dbdry
+    dBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> dbdry
     dBYP -.->|"via inverter"| dbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -668,12 +813,20 @@ config:
   layout: dagre
 ---
 flowchart LR
-    din["input"]:::wrap --> ddl["delay<br/>delayTime: plain value<br/>maxDelayTime from envelope"]:::js
-    ddl --> dwet["wet gain"]:::js --> dout["out"]:::wrap
-    din --> ddry["dry gain"]:::js --> dout
-    ddl --> dfb["feedback gain<br/>(plain value)"]:::js --> ddl
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    din["input"]:::wrap --> ddl["delay<br/>delayTime: plain value<br/>maxDelayTime from envelope"]:::dspJs
+    ddl --> dwet["wet gain"]:::wrapJs --> dout["out"]:::wrap
+    din --> ddry["dry gain"]:::wrapJs --> dout
+    ddl --> dfb["feedback gain<br/>(plain value)"]:::dspJs --> ddl
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 6 nodes, 0 sources, ~0.5 ms/s (from 1.8).** Worth doing early: DELAY is the second most common effect.
@@ -694,21 +847,27 @@ config:
   layout: dagre
 ---
 flowchart LR
-    bin["input"]:::wrap --> bbq["bandpass biquad"]:::ar
-    bbq --> bwet["wetLevel"]:::ar --> bbyp["bypass (wet)"]:::ar --> bout["out"]:::wrap
-    bin --> bdry["dryLevel"]:::ar --> bbyp
-    bin --> bbdry["bypassDry"]:::ar --> bout
-    bFREQ(["BANDPASS_FREQ"]):::csn -.->|"frequency"| bbq
-    bWID(["BANDPASS_WIDTH"]):::csn -.->|"Q"| bbq
-    bRES(["BANDPASS_RESONANCE"]):::csn -.->|"Q (adds)"| bbq
-    bMIX(["MIX"]):::csn -.-> bwet
+    bin["input"]:::wrap --> bbq["bandpass biquad"]:::dspAr
+    bbq --> bwet["wetLevel"]:::wrapAr --> bbyp["bypass (wet)"]:::wrapAr --> bout["out"]:::wrap
+    bin --> bdry["dryLevel"]:::wrapAr --> bbyp
+    bin --> bbdry["bypassDry"]:::wrapAr --> bout
+    bFREQ(["BANDPASS_FREQ<br/>(3 nodes)"]):::src -.->|"frequency"| bbq
+    bWID(["BANDPASS_WIDTH<br/>(3 nodes)"]):::src -.->|"Q"| bbq
+    bRES(["BANDPASS_RESONANCE<br/>(3 nodes)"]):::src -.->|"Q (adds)"| bbq
+    bMIX(["MIX<br/>(3 nodes)"]):::src -.-> bwet
     bMIX -.->|"via inverter"| bdry
-    bBYP(["BYPASS"]):::csn -.-> bbdry
+    bBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> bbdry
     bBYP -.->|"via inverter"| bbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -730,10 +889,18 @@ config:
   layout: dagre
 ---
 flowchart LR
-    bin["input"]:::wrap --> bbq["bandpass biquad<br/>frequency scheduled<br/>Q = WIDTH + RESONANCE<br/>(merged in JS)"]:::js --> bwet["wet gain"]:::js --> bout["out"]:::wrap
-    bin --> bdry["dry gain"]:::js --> bout
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    bin["input"]:::wrap --> bbq["bandpass biquad<br/>frequency scheduled<br/>Q = WIDTH + RESONANCE<br/>(merged in JS)"]:::dspJs --> bwet["wet gain"]:::wrapJs --> bout["out"]:::wrap
+    bin --> bdry["dry gain"]:::wrapJs --> bout
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 5 nodes (1 with MIX at 1 and no BYPASS), 0 sources, ~0.6-0.8 ms/s (from 2.2).**
@@ -757,23 +924,29 @@ config:
   layout: dagre
 ---
 flowchart LR
-    tin["input"]:::wrap --> tig["inputGain"]:::ar
-    tig --> twet["wetLevel"]:::ar --> tbyp["bypass (wet)"]:::ar --> tout["out"]:::wrap
-    tin --> tdry["dryLevel"]:::ar --> tbyp
-    tin --> tbdry["bypassDry"]:::ar --> tout
+    tin["input"]:::wrap --> tig["inputGain"]:::dspAr
+    tig --> twet["wetLevel"]:::wrapAr --> tbyp["bypass (wet)"]:::wrapAr --> tout["out"]:::wrap
+    tin --> tdry["dryLevel"]:::wrapAr --> tbyp
+    tin --> tbdry["bypassDry"]:::wrapAr --> tout
     tig --> tfb["feedback<br/>(x0.2)"]:::dsp --> tsd["'1-sample' delay<br/>(really 128)"]:::dsp --> tig
-    tlfo(["LFO oscillator<br/>(always running)"]):::csn --> tlg["LFO depth gain"]:::ar
+    tlfo(["LFO oscillator<br/>(always running)"]):::src --> tlg["LFO depth gain"]:::dspAr
     tlg -.->|"gain"| tig
-    tFREQ(["TREMOLO_FREQ"]):::csn -.->|"frequency"| tlfo
-    tAMT(["TREMOLO_AMOUNT"]):::csn -.->|"gain"| tlg
-    tMIX(["MIX"]):::csn -.-> twet
+    tFREQ(["TREMOLO_FREQ<br/>(3 nodes)"]):::src -.->|"frequency"| tlfo
+    tAMT(["TREMOLO_AMOUNT<br/>(3 nodes)"]):::src -.->|"gain"| tlg
+    tMIX(["MIX<br/>(3 nodes)"]):::src -.-> twet
     tMIX -.->|"via inverter"| tdry
-    tBYP(["BYPASS"]):::csn -.-> tbdry
+    tBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> tbdry
     tBYP -.->|"via inverter"| tbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -795,16 +968,21 @@ config:
   layout: dagre
 ---
 flowchart LR
-    tin["input"]:::wrap --> tig["inputGain<br/>(base 1)"]:::ar
-    tig --> twet["wet gain"]:::js --> tout["out"]:::wrap
-    tin --> tdry["dry gain"]:::js --> tout
+    tin["input"]:::wrap --> tig["inputGain<br/>(base 1)"]:::dspAr
+    tig --> twet["wet gain"]:::wrapJs --> tout["out"]:::wrap
+    tin --> tdry["dry gain"]:::wrapJs --> tout
     tig --> tfb["feedback (x0.2)"]:::dsp --> tsd["delay<br/>(128 samples in the cycle)"]:::dsp --> tig
-    tlfo(["LFO oscillator<br/>frequency scheduled<br/>peak = depth (PeriodicWave)"]):::csn -.->|"gain"| tig
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    tlfo(["LFO oscillator<br/>frequency scheduled<br/>peak = depth (PeriodicWave)"]):::src -.->|"gain"| tig
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 8 nodes (9 if TREMOLO_AMOUNT is automated), 1 running source (the LFO), ~0.95 ms/s (from 2.5); 6 nodes
@@ -827,23 +1005,29 @@ config:
   layout: dagre
 ---
 flowchart LR
-    gin["input"]:::wrap --> gig["inputGain"]:::ar
-    gig --> gwet["wetLevel"]:::ar --> gbyp["bypass (wet)"]:::ar --> gout["out"]:::wrap
-    gin --> gdry["dryLevel"]:::ar --> gbyp
-    gin --> gbdry["bypassDry"]:::ar --> gout
-    gig --> gfb["feedback gain"]:::ar --> gsd["'1-sample' delay<br/>(really 128)"]:::dsp --> gig
-    glfo(["LFO oscillator<br/>(always running)"]):::csn --> grg["ringGain<br/>(x1)"]:::dsp
+    gin["input"]:::wrap --> gig["inputGain"]:::dspAr
+    gig --> gwet["wetLevel"]:::wrapAr --> gbyp["bypass (wet)"]:::wrapAr --> gout["out"]:::wrap
+    gin --> gdry["dryLevel"]:::wrapAr --> gbyp
+    gin --> gbdry["bypassDry"]:::wrapAr --> gout
+    gig --> gfb["feedback gain"]:::dspAr --> gsd["'1-sample' delay<br/>(really 128)"]:::dsp --> gig
+    glfo(["LFO oscillator<br/>(always running)"]):::src --> grg["ringGain<br/>(x1)"]:::dsp
     grg -.->|"gain"| gig
-    gMOD(["RINGMOD_MODFREQ"]):::csn -.->|"frequency"| glfo
-    gFB(["RINGMOD_FEEDBACK"]):::csn -.->|"gain"| gfb
-    gMIX(["MIX"]):::csn -.-> gwet
+    gMOD(["RINGMOD_MODFREQ<br/>(3 nodes)"]):::src -.->|"frequency"| glfo
+    gFB(["RINGMOD_FEEDBACK<br/>(3 nodes)"]):::src -.->|"gain"| gfb
+    gMIX(["MIX<br/>(3 nodes)"]):::src -.-> gwet
     gMIX -.->|"via inverter"| gdry
-    gBYP(["BYPASS"]):::csn -.-> gbdry
+    gBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> gbdry
     gBYP -.->|"via inverter"| gbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -861,16 +1045,21 @@ config:
   layout: dagre
 ---
 flowchart LR
-    gin["input"]:::wrap --> gig["inputGain<br/>(base 1)"]:::ar
-    gig --> gwet["wet gain"]:::js --> gout["out"]:::wrap
-    gin --> gdry["dry gain"]:::js --> gout
-    gig -.->|"only if FEEDBACK > 0"| gfb["feedback gain<br/>(scheduled)"]:::js -.-> gsd["delay"]:::dsp -.-> gig
-    glfo(["LFO oscillator<br/>frequency scheduled"]):::csn -.->|"gain"| gig
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    gin["input"]:::wrap --> gig["inputGain<br/>(base 1)"]:::dspAr
+    gig --> gwet["wet gain"]:::wrapJs --> gout["out"]:::wrap
+    gin --> gdry["dry gain"]:::wrapJs --> gout
+    gig -->|"only if FEEDBACK > 0"| gfb["feedback gain<br/>(scheduled)"]:::dspJsOpt --> gsd["delay"]:::dspOpt --> gig
+    glfo(["LFO oscillator<br/>frequency scheduled"]):::src -.->|"gain"| gig
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 6 nodes (8 with feedback), 1 running source (the LFO), ~0.7 ms/s (from 2.6; ~1.0 with feedback).**
@@ -892,24 +1081,30 @@ config:
   layout: dagre
 ---
 flowchart LR
-    lin["input"]:::wrap --> ldl["delay"]:::ar
-    ldl --> lwet["wetLevel"]:::ar --> lbyp["bypass (wet)"]:::ar --> lout["out"]:::wrap
-    lin --> ldry["dryLevel"]:::ar --> lbyp
-    lin --> lbdry["bypassDry"]:::ar --> lout
-    ldl --> lfb["feedback gain"]:::ar --> ldl
-    llfo(["LFO oscillator<br/>(always running)"]):::csn --> llg["LFO depth<br/>(x0.003)"]:::dsp
+    lin["input"]:::wrap --> ldl["delay"]:::dspAr
+    ldl --> lwet["wetLevel"]:::wrapAr --> lbyp["bypass (wet)"]:::wrapAr --> lout["out"]:::wrap
+    lin --> ldry["dryLevel"]:::wrapAr --> lbyp
+    lin --> lbdry["bypassDry"]:::wrapAr --> lout
+    ldl --> lfb["feedback gain"]:::dspAr --> ldl
+    llfo(["LFO oscillator<br/>(always running)"]):::src --> llg["LFO depth<br/>(x0.003)"]:::dsp
     llg -.->|"delayTime"| ldl
-    lLEN(["FLANGER_LENGTH"]):::csn -.->|"delayTime"| ldl
-    lFB(["FLANGER_FEEDBACK"]):::csn -.->|"gain"| lfb
-    lRATE(["FLANGER_RATE"]):::csn -.->|"frequency"| llfo
-    lMIX(["MIX"]):::csn -.-> lwet
+    lLEN(["FLANGER_LENGTH<br/>(3 nodes)"]):::src -.->|"delayTime"| ldl
+    lFB(["FLANGER_FEEDBACK<br/>(3 nodes)"]):::src -.->|"gain"| lfb
+    lRATE(["FLANGER_RATE<br/>(3 nodes)"]):::src -.->|"frequency"| llfo
+    lMIX(["MIX<br/>(3 nodes)"]):::src -.-> lwet
     lMIX -.->|"via inverter"| ldry
-    lBYP(["BYPASS"]):::csn -.-> lbdry
+    lBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> lbdry
     lBYP -.->|"via inverter"| lbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -931,15 +1126,21 @@ config:
   layout: dagre
 ---
 flowchart LR
-    lin["input"]:::wrap --> ldl["delay<br/>delayTime.value = LENGTH"]:::ar
-    ldl --> lwet["wet gain"]:::js --> lout["out"]:::wrap
-    lin --> ldry["dry gain"]:::js --> lout
-    ldl --> lfb["feedback gain<br/>(scheduled)"]:::js --> ldl
-    llfo(["LFO oscillator<br/>peak 0.003 (PeriodicWave)<br/>frequency scheduled"]):::csn -.->|"delayTime (adds)"| ldl
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    lin["input"]:::wrap --> ldl["delay<br/>delayTime.value = LENGTH"]:::dspAr
+    ldl --> lwet["wet gain"]:::wrapJs --> lout["out"]:::wrap
+    lin --> ldry["dry gain"]:::wrapJs --> lout
+    ldl --> lfb["feedback gain<br/>(scheduled)"]:::dspJs --> ldl
+    llfo(["LFO oscillator<br/>peak 0.003 (PeriodicWave)<br/>frequency scheduled"]):::src -.->|"delayTime (adds)"| ldl
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 7 nodes, 1 running source (the LFO), ~0.93 ms/s (from 2.9).**
@@ -965,26 +1166,32 @@ config:
   layout: dagre
 ---
 flowchart LR
-    hin["input"]:::wrap --> ha12["allpass 1-2"]:::ar --> ha34["allpass 3-4"]:::ar
-    ha34 --> hwet["wetLevel"]:::ar --> hbyp["bypass (wet)"]:::ar --> hout["out"]:::wrap
-    hin --> hdry["dryLevel"]:::ar --> hbyp
-    hin --> hbdry["bypassDry"]:::ar --> hout
-    ha34 --> hfb["feedback gain"]:::ar --> hsd["'1-sample' delay<br/>(really 128)"]:::dsp --> ha12
-    hlfo(["LFO oscillator<br/>(always running)"]):::csn --> hlg["LFO depth<br/>(x300)"]:::dsp
+    hin["input"]:::wrap --> ha12["allpass 1-2"]:::dspAr --> ha34["allpass 3-4"]:::dspAr
+    ha34 --> hwet["wetLevel"]:::wrapAr --> hbyp["bypass (wet)"]:::wrapAr --> hout["out"]:::wrap
+    hin --> hdry["dryLevel"]:::wrapAr --> hbyp
+    hin --> hbdry["bypassDry"]:::wrapAr --> hout
+    ha34 --> hfb["feedback gain"]:::dspAr --> hsd["'1-sample' delay<br/>(really 128)"]:::dsp --> ha12
+    hlfo(["LFO oscillator<br/>(always running)"]):::src --> hlg["LFO depth<br/>(x300)"]:::dsp
     hlg -.->|"x2 frequency"| ha12
     hlg -.->|"x2 frequency"| ha34
-    hMIN(["PHASER_RANGEMIN"]):::csn -.->|"x2 frequency"| ha12
-    hMAX(["PHASER_RANGEMAX"]):::csn -.->|"x2 frequency"| ha34
-    hFB(["PHASER_FEEDBACK"]):::csn -.->|"gain"| hfb
-    hRATE(["PHASER_RATE"]):::csn -.->|"frequency"| hlfo
-    hMIX(["MIX"]):::csn -.-> hwet
+    hMIN(["PHASER_RANGEMIN<br/>(3 nodes)"]):::src -.->|"x2 frequency"| ha12
+    hMAX(["PHASER_RANGEMAX<br/>(3 nodes)"]):::src -.->|"x2 frequency"| ha34
+    hFB(["PHASER_FEEDBACK<br/>(3 nodes)"]):::src -.->|"gain"| hfb
+    hRATE(["PHASER_RATE<br/>(3 nodes)"]):::src -.->|"frequency"| hlfo
+    hMIX(["MIX<br/>(3 nodes)"]):::src -.-> hwet
     hMIX -.->|"via inverter"| hdry
-    hBYP(["BYPASS"]):::csn -.-> hbdry
+    hBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> hbdry
     hBYP -.->|"via inverter"| hbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -1012,17 +1219,22 @@ config:
   layout: dagre
 ---
 flowchart LR
-    hin["input"]:::wrap --> ha12["allpass 1-2<br/>base = RANGEMIN<br/>k-rate frequency"]:::ar --> ha34["allpass 3-4<br/>base = RANGEMAX<br/>k-rate frequency"]:::ar
-    ha34 --> hwet["wet gain"]:::js --> hout["out"]:::wrap
-    hin --> hdry["dry gain"]:::js --> hout
-    ha34 --> hfb["feedback gain<br/>(scheduled)"]:::js --> hsd["delay<br/>(128 samples in the cycle)"]:::dsp --> ha12
-    hlfo(["LFO oscillator<br/>peak 300 (PeriodicWave)<br/>frequency scheduled"]):::csn -.->|"x4 frequency (adds)"| ha12
+    hin["input"]:::wrap --> ha12["allpass 1-2<br/>base = RANGEMIN<br/>k-rate frequency"]:::dspAr --> ha34["allpass 3-4<br/>base = RANGEMAX<br/>k-rate frequency"]:::dspAr
+    ha34 --> hwet["wet gain"]:::wrapJs --> hout["out"]:::wrap
+    hin --> hdry["dry gain"]:::wrapJs --> hout
+    ha34 --> hfb["feedback gain<br/>(scheduled)"]:::dspJs --> hsd["delay<br/>(128 samples in the cycle)"]:::dsp --> ha12
+    hlfo(["LFO oscillator<br/>peak 300 (PeriodicWave)<br/>frequency scheduled"]):::src -.->|"x4 frequency (adds)"| ha12
     hlfo -.-> ha34
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 11 nodes, 1 running source (the LFO), ~8.8 ms/s with steps 1-3 (from 9.3), ~3.5-4 ms/s with k-rate
@@ -1046,24 +1258,30 @@ config:
   layout: dagre
 ---
 flowchart LR
-    ein["input"]:::wrap --> elo["lowshelf"]:::ar --> emid["peaking"]:::ar --> ehi["highshelf"]:::ar
-    ehi --> ewet["wetLevel"]:::ar --> ebyp["bypass (wet)"]:::ar --> eout["out"]:::wrap
-    ein --> edry["dryLevel"]:::ar --> ebyp
-    ein --> ebdry["bypassDry"]:::ar --> eout
-    eLF(["EQ3BAND_LOWFREQ"]):::csn -.->|"frequency"| elo
-    eLG(["EQ3BAND_LOWGAIN"]):::csn -.->|"gain"| elo
-    eMF(["EQ3BAND_MIDFREQ"]):::csn -.->|"frequency"| emid
-    eMG(["EQ3BAND_MIDGAIN"]):::csn -.->|"gain"| emid
-    eHF(["EQ3BAND_HIGHFREQ"]):::csn -.->|"frequency"| ehi
-    eHG(["EQ3BAND_HIGHGAIN"]):::csn -.->|"gain"| ehi
-    eMIX(["MIX"]):::csn -.-> ewet
+    ein["input"]:::wrap --> elo["lowshelf"]:::dspAr --> emid["peaking"]:::dspAr --> ehi["highshelf"]:::dspAr
+    ehi --> ewet["wetLevel"]:::wrapAr --> ebyp["bypass (wet)"]:::wrapAr --> eout["out"]:::wrap
+    ein --> edry["dryLevel"]:::wrapAr --> ebyp
+    ein --> ebdry["bypassDry"]:::wrapAr --> eout
+    eLF(["EQ3BAND_LOWFREQ<br/>(3 nodes)"]):::src -.->|"frequency"| elo
+    eLG(["EQ3BAND_LOWGAIN<br/>(3 nodes)"]):::src -.->|"gain"| elo
+    eMF(["EQ3BAND_MIDFREQ<br/>(3 nodes)"]):::src -.->|"frequency"| emid
+    eMG(["EQ3BAND_MIDGAIN<br/>(3 nodes)"]):::src -.->|"gain"| emid
+    eHF(["EQ3BAND_HIGHFREQ<br/>(3 nodes)"]):::src -.->|"frequency"| ehi
+    eHG(["EQ3BAND_HIGHGAIN<br/>(3 nodes)"]):::src -.->|"gain"| ehi
+    eMIX(["MIX<br/>(3 nodes)"]):::src -.-> ewet
     eMIX -.->|"via inverter"| edry
-    eBYP(["BYPASS"]):::csn -.-> ebdry
+    eBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> ebdry
     eBYP -.->|"via inverter"| ebyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -1084,11 +1302,19 @@ config:
   layout: dagre
 ---
 flowchart LR
-    ein["input"]:::wrap --> elo["lowshelf<br/>(only if LOWGAIN ≠ 0 dB)"]:::js -.-> emid["peaking<br/>(only if MIDGAIN ≠ 0 dB)"]:::js -.-> ehi["highshelf<br/>(only if HIGHGAIN ≠ 0 dB)"]:::js
-    ehi --> ewet["wet gain"]:::js --> eout["out"]:::wrap
-    ein --> edry["dry gain"]:::js --> eout
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    ein["input"]:::wrap --> elo["lowshelf<br/>(only if LOWGAIN ≠ 0 dB)"]:::dspJsOpt --> emid["peaking<br/>(only if MIDGAIN ≠ 0 dB)"]:::dspJsOpt --> ehi["highshelf<br/>(only if HIGHGAIN ≠ 0 dB)"]:::dspJsOpt
+    ehi --> ewet["wet gain"]:::wrapJs --> eout["out"]:::wrap
+    ein --> edry["dry gain"]:::wrapJs --> eout
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 1-3 biquads, plus the 4-node wrapper only when MIX or BYPASS is used; 0 sources; ~0.6 ms/s for one
@@ -1120,12 +1346,12 @@ config:
 ---
 flowchart LR
     inp["input"]:::wrap --> fvIn["freeverb in<br/>(2 ch)"]:::dsp
-    inp --> dryL["dryLevel"]:::ar
-    inp --> bypDry["bypassDry"]:::ar
+    inp --> dryL["dryLevel"]:::wrapAr
+    inp --> bypDry["bypassDry"]:::wrapAr
     fvIn --> split["splitter"]:::dsp
     fvIn --> fvOut["freeverb out"]:::dsp
     subgraph combs["8 comb filters (4 per channel): 24 nodes"]
-        d["delay<br/>(fixed time)"]:::dsp --> lp["lowpass"]:::ar --> fb["feedback gain"]:::ar --> d
+        d["delay<br/>(fixed time)"]:::dsp --> lp["lowpass"]:::dspAr --> fb["feedback gain"]:::dspAr --> d
     end
     split --> d
     d --> apL["4 allpass L"]:::dsp
@@ -1133,20 +1359,26 @@ flowchart LR
     apL --> merge["merger"]:::dsp
     apR --> merge
     merge --> hp["highpass"]:::dsp --> fvOut
-    fvOut --> wetL["wetLevel"]:::ar --> byp["bypass (wet)"]:::ar
+    fvOut --> wetL["wetLevel"]:::wrapAr --> byp["bypass (wet)"]:::wrapAr
     dryL --> byp
     byp --> out["out"]:::wrap
     bypDry --> out
-    DAMP(["REVERB_DAMPFREQ<br/>2 sources + gate"]):::csn -.->|x8| lp
-    TIME(["REVERB_TIME<br/>2 sources + gate"]):::csn -.->|x8| fb
-    MIX(["MIX<br/>2 sources + gate + inverter"]):::csn -.-> wetL
+    DAMP(["REVERB_DAMPFREQ<br/>3 nodes: 2 sources + gate"]):::src -.->|x8| lp
+    TIME(["REVERB_TIME<br/>3 nodes: 2 sources + gate"]):::src -.->|x8| fb
+    MIX(["MIX<br/>3 nodes: 2 sources + gate + inverter"]):::src -.-> wetL
     MIX -.-> dryL
-    BYP(["BYPASS<br/>2 sources + gate + inverter"]):::csn -.-> bypDry
+    BYP(["BYPASS<br/>3 nodes: 2 sources + gate + inverter"]):::src -.-> bypDry
     BYP -.-> byp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -1190,13 +1422,13 @@ config:
 ---
 flowchart LR
     subgraph A["A. Per track: worklet"]
-        ain["input"]:::wrap --> arv["reverb AudioWorklet<br/>8 combs + 8 allpass + highpass<br/>feedback, damping scheduled<br/>idle skip"]:::dsp --> aout["out"]:::wrap
+        ain["input"]:::wrap --> arv["reverb AudioWorklet<br/>8 combs + 8 allpass + highpass<br/>feedback, damping scheduled<br/>idle skip"]:::dspJs --> aout["out"]:::wrap
     end
     subgraph B["B. Shared bus (A + B)"]
-        t1["track 1"]:::wrap --> s1["send gain<br/>MIX·(1-BYPASS)"]:::js
-        t2["track 2"]:::wrap --> s2["send gain"]:::js
-        tn["track n"]:::wrap --> sn["send gain"]:::js
-        s1 --> bus["bus: one reverb worklet<br/>per distinct TIME/DAMPFREQ"]:::dsp
+        t1["track 1"]:::wrap --> s1["send gain<br/>MIX·(1-BYPASS)"]:::wrapJs
+        t2["track 2"]:::wrap --> s2["send gain"]:::wrapJs
+        tn["track n"]:::wrap --> sn["send gain"]:::wrapJs
+        s1 --> bus["bus: one reverb worklet<br/>per distinct TIME/DAMPFREQ"]:::dspJs
         s2 --> bus
         sn --> bus
         bus --> mix["mix"]:::wrap
@@ -1204,9 +1436,16 @@ flowchart LR
         t2 -->|"dry"| mix
         tn -->|"dry"| mix
     end
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
     style A fill:none,stroke:#9ca3af
     style B fill:none,stroke:#9ca3af
 ```
@@ -1236,25 +1475,31 @@ config:
   layout: dagre
 ---
 flowchart LR
-    cin["input"]:::wrap --> cdl["8 delays<br/>(one per voice)"]:::ar
-    cvg --> cwet["wetLevel"]:::ar --> cbyp["bypass (wet)"]:::ar --> cout["out"]:::wrap
-    cin --> cdry["dryLevel"]:::ar --> cbyp
-    cin --> cbdry["bypassDry"]:::ar --> cout
-    cdl --> cvg["8 voice gains"]:::ar
-    clfo(["LFO oscillator<br/>(always running)"]):::csn --> clg["LFO depth gain"]:::ar
+    cin["input"]:::wrap --> cdl["8 delays<br/>(one per voice)"]:::dspAr
+    cvg --> cwet["wetLevel"]:::wrapAr --> cbyp["bypass (wet)"]:::wrapAr --> cout["out"]:::wrap
+    cin --> cdry["dryLevel"]:::wrapAr --> cbyp
+    cin --> cbdry["bypassDry"]:::wrapAr --> cout
+    cdl --> cvg["8 voice gains"]:::dspAr
+    clfo(["LFO oscillator<br/>(always running)"]):::src --> clg["LFO depth gain"]:::dspAr
     clg -.->|"x8 delayTime"| cdl
-    cLEN(["CHORUS_LENGTH"]):::csn -.->|"x8 delayTime"| cdl
-    cRATE(["CHORUS_RATE"]):::csn -.->|"frequency"| clfo
-    cMOD(["CHORUS_MOD"]):::csn -.->|"gain"| clg
-    cVOICE(["8 voice params<br/>(CHORUS_NUMVOICES)"]):::csn -.->|"x8 gain"| cvg
-    cMIX(["MIX"]):::csn -.-> cwet
+    cLEN(["CHORUS_LENGTH<br/>(3 nodes)"]):::src -.->|"x8 delayTime"| cdl
+    cRATE(["CHORUS_RATE<br/>(3 nodes)"]):::src -.->|"frequency"| clfo
+    cMOD(["CHORUS_MOD<br/>(3 nodes)"]):::src -.->|"gain"| clg
+    cVOICE(["8 voice params<br/>(CHORUS_NUMVOICES)<br/>(24 nodes)"]):::src -.->|"x8 gain"| cvg
+    cMIX(["MIX<br/>(3 nodes)"]):::src -.-> cwet
     cMIX -.->|"via inverter"| cdry
-    cBYP(["BYPASS"]):::csn -.-> cbdry
+    cBYP(["BYPASS<br/>(3 nodes)"]):::src -.-> cbdry
     cBYP -.->|"via inverter"| cbyp
-    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 ### Refactor
@@ -1283,13 +1528,19 @@ config:
   layout: dagre
 ---
 flowchart LR
-    cin["input"]:::wrap --> cdl["1 delay<br/>delayTime.value = LENGTH"]:::ar --> cwet["wet gain<br/>n voices · (1-BYPASS) · MIX<br/>(scheduled)"]:::js --> cout["out"]:::wrap
-    cin --> cdry["dry gain<br/>1 - MIX·(1-BYPASS)"]:::js --> cout
-    clfo(["LFO oscillator<br/>peak = CHORUS_MOD (PeriodicWave)<br/>frequency scheduled"]):::csn -.->|"delayTime (adds)"| cdl
-    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
-    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
-    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
-    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+    cin["input"]:::wrap --> cdl["1 delay<br/>delayTime.value = LENGTH"]:::dspAr --> cwet["wet gain<br/>n voices · (1-BYPASS) · MIX<br/>(scheduled)"]:::wrapJs --> cout["out"]:::wrap
+    cin --> cdry["dry gain<br/>1 - MIX·(1-BYPASS)"]:::wrapJs --> cout
+    clfo(["LFO oscillator<br/>peak = CHORUS_MOD (PeriodicWave)<br/>frequency scheduled"]):::src -.->|"delayTime (adds)"| cdl
+    classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
+    classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
+    classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
+    classDef dspOpt fill:#dbeafe,stroke:#93c5fd,stroke-dasharray:5 3,color:#0b1b33
+    classDef dspJsOpt fill:#dbeafe,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#d1d5db,color:#111
+    classDef wrapAr fill:#f3f4f6,stroke:#dc2626,stroke-width:3px,color:#111
+    classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
+    classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
+    classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
 ```
 
 **After: 6 nodes (8 with CHORUS_MOD automated and the voice gain kept separate), 1 running source (the LFO),
