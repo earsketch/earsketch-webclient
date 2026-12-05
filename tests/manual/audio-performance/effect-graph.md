@@ -1144,25 +1144,23 @@ are voice gains. CHORUS_NUMVOICES only sets voice gains; voices left at 0 still 
 CHORUS_LENGTH plus an LFO wobble, one of the few places audio-rate control is actually needed (FLANGER,
 PHASER, TREMOLO and RINGMOD are the others).
 
+Every node is drawn (65; the two inverters are implied by the "via inverter" edges).
+
 ```mermaid
 ---
 config:
   layout: dagre
 ---
 flowchart LR
-    cin["<i>GainNode</i><br/>Input"]:::wrap --> cdl["<i>8 × DelayNode</i><br/>8 Delays<br/>(one per voice)"]:::dspAr
-    cvg --> cwet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> cbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> cout["<i>GainNode</i><br/>Out"]:::wrap
+    cin["<i>GainNode</i><br/>Input"]:::wrap
+    cwet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> cbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> cout["<i>GainNode</i><br/>Out"]:::wrap
     cin --> cdry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> cbyp
     cin --> cbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> cout
-    cdl --> cvg["<i>8 × GainNode</i><br/>8 Voice Gains"]:::dspAr
     clfo(["<i>OscillatorNode</i><br/>LFO Oscillator<br/>(always running)"]):::srcAr ==> clg["<i>GainNode</i><br/>LFO Depth Gain"]:::dspAr
-    clg -.->|"x8 delayTime.value"| cdl
     subgraph cLENP["CHORUS_LENGTH Parameter: 3 Nodes"]
         cLENDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.015 (15 ms)"]):::src
         cLENAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.015<br/>once scheduled"]):::srcJs ==> cLENGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
     end
-    cLENDef -.->|"x8 delayTime.value"| cdl
-    cLENGate -.->|"x8 delayTime.value"| cdl
     subgraph cRATEP["CHORUS_RATE Parameter: 3 Nodes"]
         cRATEDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0.5"]):::src
         cRATEAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 0.5<br/>once scheduled"]):::srcJs ==> cRATEGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
@@ -1175,12 +1173,6 @@ flowchart LR
     end
     cMODDef -.->|"gain.value"| clg
     cMODGate -.->|"gain.value"| clg
-    subgraph cVOICEP["CHORUS_NUMVOICES: 8 Voice Parameters, 24 Nodes"]
-        cVOICEDef(["<i>8 × ConstantSourceNode</i><br/>Default Sources<br/>Voice 1: offset 1, voices 2-8: 0"]):::src
-        cVOICEAuto(["<i>8 × ConstantSourceNode</i><br/>Automation Sources<br/>Offset 0, then 1 - default<br/>for voices 1..n once scheduled"]):::srcJs ==> cVOICEGate["<i>8 × GainNode</i><br/>Gates<br/>1, or 0 if DAW-bypassed"]:::wrapJs
-    end
-    cVOICEDef -.->|"x8 gain.value"| cvg
-    cVOICEGate -.->|"x8 gain.value"| cvg
     subgraph cMIXP["MIX Parameter: 3 Nodes"]
         cMIXDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
         cMIXAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then value - 1<br/>once scheduled"]):::srcJs ==> cMIXGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
@@ -1197,14 +1189,101 @@ flowchart LR
     cBYPGate -.->|"gain.value"| cbdry
     cBYPDef -.->|"gain.value, via inverter"| cbyp
     cBYPGate -.->|"gain.value, via inverter"| cbyp
+    cin --> d1["<i>DelayNode</i><br/>Delay 1"]:::dspAr --> g1["<i>GainNode</i><br/>Voice Gain 1"]:::dspAr --> cwet
+    clg -.->|"delayTime.value"| d1
+    cLENDef -.->|"delayTime.value"| d1
+    cLENGate -.->|"delayTime.value"| d1
+    subgraph v1P["Voice 1 Parameter: 3 Nodes"]
+        v1Def(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1"]):::src
+        v1Auto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, stays 0<br/>(default is already 1)"]):::srcJs ==> v1Gate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    v1Def -.->|"gain.value"| g1
+    v1Gate -.->|"gain.value"| g1
+    cin --> d2["<i>DelayNode</i><br/>Delay 2"]:::dspAr --> g2["<i>GainNode</i><br/>Voice Gain 2"]:::dspAr --> cwet
+    clg -.->|"delayTime.value"| d2
+    cLENDef -.->|"delayTime.value"| d2
+    cLENGate -.->|"delayTime.value"| d2
+    subgraph v2P["Voice 2 Parameter: 3 Nodes"]
+        v2Def(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        v2Auto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then 1<br/>once NUMVOICES ≥ 2"]):::srcJs ==> v2Gate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    v2Def -.->|"gain.value"| g2
+    v2Gate -.->|"gain.value"| g2
+    cin --> d3["<i>DelayNode</i><br/>Delay 3"]:::dspAr --> g3["<i>GainNode</i><br/>Voice Gain 3"]:::dspAr --> cwet
+    clg -.->|"delayTime.value"| d3
+    cLENDef -.->|"delayTime.value"| d3
+    cLENGate -.->|"delayTime.value"| d3
+    subgraph v3P["Voice 3 Parameter: 3 Nodes"]
+        v3Def(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        v3Auto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then 1<br/>once NUMVOICES ≥ 3"]):::srcJs ==> v3Gate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    v3Def -.->|"gain.value"| g3
+    v3Gate -.->|"gain.value"| g3
+    cin --> d4["<i>DelayNode</i><br/>Delay 4"]:::dspAr --> g4["<i>GainNode</i><br/>Voice Gain 4"]:::dspAr --> cwet
+    clg -.->|"delayTime.value"| d4
+    cLENDef -.->|"delayTime.value"| d4
+    cLENGate -.->|"delayTime.value"| d4
+    subgraph v4P["Voice 4 Parameter: 3 Nodes"]
+        v4Def(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        v4Auto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then 1<br/>once NUMVOICES ≥ 4"]):::srcJs ==> v4Gate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    v4Def -.->|"gain.value"| g4
+    v4Gate -.->|"gain.value"| g4
+    cin --> d5["<i>DelayNode</i><br/>Delay 5"]:::dspAr --> g5["<i>GainNode</i><br/>Voice Gain 5"]:::dspAr --> cwet
+    clg -.->|"delayTime.value"| d5
+    cLENDef -.->|"delayTime.value"| d5
+    cLENGate -.->|"delayTime.value"| d5
+    subgraph v5P["Voice 5 Parameter: 3 Nodes"]
+        v5Def(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        v5Auto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then 1<br/>once NUMVOICES ≥ 5"]):::srcJs ==> v5Gate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    v5Def -.->|"gain.value"| g5
+    v5Gate -.->|"gain.value"| g5
+    cin --> d6["<i>DelayNode</i><br/>Delay 6"]:::dspAr --> g6["<i>GainNode</i><br/>Voice Gain 6"]:::dspAr --> cwet
+    clg -.->|"delayTime.value"| d6
+    cLENDef -.->|"delayTime.value"| d6
+    cLENGate -.->|"delayTime.value"| d6
+    subgraph v6P["Voice 6 Parameter: 3 Nodes"]
+        v6Def(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        v6Auto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then 1<br/>once NUMVOICES ≥ 6"]):::srcJs ==> v6Gate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    v6Def -.->|"gain.value"| g6
+    v6Gate -.->|"gain.value"| g6
+    cin --> d7["<i>DelayNode</i><br/>Delay 7"]:::dspAr --> g7["<i>GainNode</i><br/>Voice Gain 7"]:::dspAr --> cwet
+    clg -.->|"delayTime.value"| d7
+    cLENDef -.->|"delayTime.value"| d7
+    cLENGate -.->|"delayTime.value"| d7
+    subgraph v7P["Voice 7 Parameter: 3 Nodes"]
+        v7Def(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        v7Auto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then 1<br/>once NUMVOICES ≥ 7"]):::srcJs ==> v7Gate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    v7Def -.->|"gain.value"| g7
+    v7Gate -.->|"gain.value"| g7
+    cin --> d8["<i>DelayNode</i><br/>Delay 8"]:::dspAr --> g8["<i>GainNode</i><br/>Voice Gain 8"]:::dspAr --> cwet
+    clg -.->|"delayTime.value"| d8
+    cLENDef -.->|"delayTime.value"| d8
+    cLENGate -.->|"delayTime.value"| d8
+    subgraph v8P["Voice 8 Parameter: 3 Nodes"]
+        v8Def(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        v8Auto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset 0, then 1<br/>once NUMVOICES ≥ 8"]):::srcJs ==> v8Gate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrapJs
+    end
+    v8Def -.->|"gain.value"| g8
+    v8Gate -.->|"gain.value"| g8
     sigIn["Signal In"]:::ghost --> cin
     cout --> sigOut["Signal Out"]:::ghost
     style cLENP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     style cRATEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     style cMODP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
-    style cVOICEP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     style cMIXP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     style cBYPP fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style v1P fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style v2P fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style v3P fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style v4P fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style v5P fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style v6P fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style v7P fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style v8P fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     classDef ghost fill:none,stroke:none,color:#6b7280
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
