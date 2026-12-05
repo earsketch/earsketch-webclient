@@ -273,7 +273,7 @@ config:
   layout: dagre
 ---
 flowchart LR
-    vin["<i>GainNode</i><br/>Input"]:::wrap --> vgain["<i>GainNode</i><br/>Volume Gain<br/>= 0 + default + gate·auto"]:::dspAr --> vwet["<i>GainNode</i><br/>Bypass (Wet)<br/>= 1 - b"]:::wrapAr --> vout["<i>GainNode</i><br/>Out"]:::wrap
+    sigIn["signal in"]:::ghost --> vin["<i>GainNode</i><br/>Input"]:::wrap --> vgain["<i>GainNode</i><br/>Volume Gain<br/>= 0 + default + gate·auto"]:::dspAr --> vwet["<i>GainNode</i><br/>Bypass (Wet)<br/>= 1 - b"]:::wrapAr --> vout["<i>GainNode</i><br/>Out"]:::wrap --> sigOut["signal out"]:::ghost
     vin --> vdry["<i>GainNode</i><br/>Bypass Dry<br/>= 0 + b"]:::wrapAr --> vout
     subgraph GAINp["GAIN Parameter: 3 Nodes"]
         gDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1.0 (0 dB)"]):::src
@@ -302,6 +302,7 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ghost fill:none,stroke:none,color:#6b7280
 ```
 
 ### Refactor
