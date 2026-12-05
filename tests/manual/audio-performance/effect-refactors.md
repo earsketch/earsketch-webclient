@@ -480,3 +480,83 @@ flowchart LR
 ```
 
 **After: 5 nodes, 0 sources, ~0.8 ms/s (from 1.9); while sweeping ~2.2 a-rate or ~0.8-1.0 k-rate.**
+
+---
+
+## PITCHSHIFT
+
+**Today: 18 nodes, 6 sources, 18.2 ms/s, the most expensive effect per copy. 1.6% of calls; 23% ramps.**
+
+One `AudioWorkletNode` running a WASM phase vocoder (`lib/pitchshift/dsp.c`), forced to mono
+(`channelCount: 1, channelCountMode: "explicit"`, so stereo input is downmixed). The worklet alone is 17.0 of the
+18.2 ms/s; the plumbing is ~1.2. Per 128-sample block it does: shift a 1,024-sample window, a Hann window, a
+forward real FFT, `convert` (per bin of 513: `hypotf`, `atan2f`, `fmodf`), `unconvert` (per bin: `cosf`,
+`sinf`), an inverse FFT, a second window, overlap-add and a resample. That is 8x overlap and ~2,500 transcendental
+calls per block, ~49 µs per block at 44.1 kHz. It runs this whether the input is silent or not, and whether the
+shift is 0 or not.
+
+The processor reads only `parameters.shift[0]`, so the shift is effectively k-rate already, but the param is
+declared a-rate and driven by `makeParam`, so Chrome fills a 128-value array for it every block.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    sin["input"]:::wrap --> sws["pitchshifter<br/>AudioWorklet"]:::ar
+    sws --> swet["wetLevel"]:::ar --> sbyp["bypass (wet)"]:::ar --> sout["out"]:::wrap
+    sin --> sdry["dryLevel"]:::ar --> sbyp
+    sin --> sbdry["bypassDry"]:::ar --> sout
+    sSH(["PITCHSHIFT_SHIFT"]):::csn -.->|"shift"| sws
+    sMIX(["MIX"]):::csn -.-> swet
+    sMIX -.->|"via inverter"| sdry
+    sBYP(["BYPASS"]):::csn -.-> sbdry
+    sBYP -.->|"via inverter"| sbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+The plumbing is only ~7% here; the work is inside the worklet.
+
+1. **Shared wrapper**, plain value or direct schedule on `shift`, and declare `shift` with
+   `automationRate: "k-rate"` in `parameterDescriptors` (it only ever reads index 0). *Same sound.*
+2. **Skip the vocoder while silent.** EarSketch tracks have gaps between clips. Once the input has been zero long
+   enough that the 1,024-sample input window and the overlap-add buffer are both all zeros, every bin has zero
+   magnitude and the output is exactly zero. In that state skip the FFTs and trig and run only the phase
+   accumulator update (`accumphase[i] += hopOut · 2πi/1024`, which is what `convert`/`unconvert` reduce to for a
+   zero-magnitude bin): 513 additions instead of ~49 µs, and **bit-exact**. Same idea as the REVERB worklet's
+   idle check on `audio-perf-fix-reverb-worklet-bus`. A project with gaps saves in proportion to its silence.
+3. **Faster DSP build.** Profile first (Chrome's audio thread profiler, or time `_processBlock` in a bench), but
+   the per-bin trig is the likely hotspot ahead of the FFT. Options, roughly in order of effort: build with
+   `-msimd128`; replace the Moore FFT with a SIMD real FFT (PFFFT, KissFFT); cheap polynomial `atan2`/`sincos`;
+   `-ffast-math`. These change rounding, so output is not bit-exact; compare renders (should be well below
+   -60 dB) rather than expecting equality.
+4. Optional, **changes the sound**: when the shift is 0 for the whole play range, leave the worklet out. Today a
+   shift of 0 still resynthesizes through the vocoder, which adds latency (roughly a window, ~20 ms; not
+   measured) and slight smearing, so removing it makes that track earlier and cleaner.
+5. Optional, **changes the sound**, bigger: when PITCHSHIFT is the first effect and the shift is constant,
+   pre-render each clip through the shifter once and cache it (the way time-stretching already works, and the
+   clip cache in `plan-clip-cache.md`), so playback costs nothing. Per-clip shifting differs from shifting the
+   track's sum where clips overlap or butt together (the vocoder isn't linear across clip boundaries), and
+   automated shifts would still need the live node.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    sin["input"]:::wrap --> sws["pitchshifter AudioWorklet<br/>shift: k-rate, scheduled<br/>idle skip while silent<br/>(optionally SIMD FFT)"]:::dsp --> swet["wet gain"]:::js --> sout["out"]:::wrap
+    sin --> sdry["dry gain"]:::js --> sout
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 5 nodes, 0 sources, ~17.2 ms/s while sounding (from 18.2), near zero while silent. Steps 3 and 5 are
+where the large wins are, and both need measuring.**
