@@ -1157,8 +1157,8 @@ cost per track, 20 tracks (`bench/reverb-bench.html`):
 | Option | ms/s per track | % of today | Nodes per track | Sound |
 |---|---|---|---|---|
 | Today: native Freeverb per track | 12.0 | 100% | 57 | reference |
-| Native, TIME/DAMPFREQ scheduled directly on the 16 comb params | | ~80% | ~45 | same |
-| Native, direct params + half the combs | | ~60% | | changes |
+| Native, TIME/DAMPFREQ scheduled directly on the 16 comb params | | ~80% | 51 | same |
+| Native, direct params + half the combs | | ~60% | 39 | changes |
 | **A. Worklet REVERB per track** | 6.7 | 55% | 21 | same (-48 dB vs native) |
 | **B. Shared bus, native reverb, real sends** | 1.57 | 13% | 17.9 | same* |
 | **A + B. Shared bus, worklet reverb** | 1.35 | 11% | 16.1 | same* |
@@ -1169,7 +1169,7 @@ linear and time-invariant for fixed parameters: reverb(a) + reverb(b) = reverb(a
 settings need separate buses.
 
 In real time (`stress.py`), the worklet raised the reverb track limit from ~45 to ~180 tracks with loop off, and
-the shared bus to ~300-350.
+the shared bus to ~300-350 (the bus is one reverb, so the sends set the limit).
 
 1. **Worklet REVERB** (`src/audio/worklets/reverb.js` on that branch): one node reproducing the native graph
    sample-aligned, including the 128-frame cycle latency in the combs, with an idle skip once the tail is below
