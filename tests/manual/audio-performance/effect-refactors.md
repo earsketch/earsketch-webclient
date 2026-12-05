@@ -677,3 +677,63 @@ flowchart LR
 ```
 
 **After: 6 nodes, 0 sources, ~0.5 ms/s (from 1.8).** Worth doing early: DELAY is the second most common effect.
+
+---
+
+## BANDPASS
+
+**Today: 24 nodes, 10 sources, 2.2 ms/s. 0.8% of calls; 11% ramps.**
+
+One bandpass biquad. BANDPASS_FREQ goes to `frequency`. BANDPASS_WIDTH and BANDPASS_RESONANCE (each 0-1, mapped
+to 1-5) are both connected to `Q`, so their signals add: Q = 2-10, 6 at the defaults. Neither name does what it
+says on its own: a wider band should mean a *lower* Q, but raising WIDTH raises Q just like RESONANCE does.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    bin["input"]:::wrap --> bbq["bandpass biquad"]:::ar
+    bbq --> bwet["wetLevel"]:::ar --> bbyp["bypass (wet)"]:::ar --> bout["out"]:::wrap
+    bin --> bdry["dryLevel"]:::ar --> bbyp
+    bin --> bbdry["bypassDry"]:::ar --> bout
+    bFREQ(["BANDPASS_FREQ"]):::csn -.->|"frequency"| bbq
+    bWID(["BANDPASS_WIDTH"]):::csn -.->|"Q"| bbq
+    bRES(["BANDPASS_RESONANCE"]):::csn -.->|"Q (adds)"| bbq
+    bMIX(["MIX"]):::csn -.-> bwet
+    bMIX -.->|"via inverter"| bdry
+    bBYP(["BYPASS"]):::csn -.-> bbdry
+    bBYP -.->|"via inverter"| bbyp
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Direct schedule on `frequency`.** *Same sound.*
+2. **Merge WIDTH and RESONANCE into one Q schedule in JavaScript.** Both are piecewise linear, so their sum is
+   piecewise linear with breakpoints at the union of both envelopes' points: evaluate both at every breakpoint
+   and schedule the sums on `Q`. Unautomated, it is just `Q.value = scale(WIDTH) + scale(RESONANCE)`. This is the
+   one place where a parameter has two sources feeding one AudioParam, and computing the sum up front is exact.
+   *Same sound.* (DAW bypass of one of the two re-merges with that one at its default.)
+3. **Shared wrapper.** *Same sound.*
+4. Optional: k-rate `frequency`/`Q` as for [WAH](#wah) (**may change the sound**). And separately, making WIDTH
+   lower Q (Q = f(RESONANCE) / f(WIDTH), say) would match the name but **changes the sound** of every script that
+   sets WIDTH.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    bin["input"]:::wrap --> bbq["bandpass biquad<br/>frequency scheduled<br/>Q = WIDTH + RESONANCE<br/>(merged in JS)"]:::js --> bwet["wet gain"]:::js --> bout["out"]:::wrap
+    bin --> bdry["dry gain"]:::js --> bout
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 5 nodes (1 with MIX at 1 and no BYPASS), 0 sources, ~0.6-0.8 ms/s (from 2.2).**
