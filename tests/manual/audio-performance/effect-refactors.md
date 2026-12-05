@@ -2126,8 +2126,11 @@ flowchart LR
     classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
-The same graph with every node drawn (65: the two inverters are implied by the "via inverter" edges). All eight
-delays share the same input and the same delay-time signals, which is why their outputs are identical:
+<details>
+<summary>Every node drawn: all 8 voices (65 nodes)</summary>
+
+The two inverters are implied by the "via inverter" edges. All eight delays share the same input and the same
+delay-time signals, which is why their outputs are identical.
 
 ```mermaid
 ---
@@ -2281,6 +2284,8 @@ flowchart LR
     classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
     classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
+
+</details>
 
 ### Refactor
 
