@@ -257,3 +257,60 @@ flowchart LR
 
 **After: 1 node (0 at unity), 0 sources, ~0.06 ms/s (from 0.8).** The biggest win in this document in practice,
 because VOLUME is on most tracks: a 20-track project with VOLUME everywhere drops 220 nodes and 80 running sources.
+
+---
+
+## PAN
+
+**Today: 16 nodes, 4 sources, 1.1 ms/s. 1.4% of calls; 26% ramps.**
+
+Two gains and a channel merger. LEFT_RIGHT (x, -1..1) arrives through two fixed gains (x -0.5, x 0.5) and adds to
+each side's base gain of 0.5, so left = 0.5 - 0.5x and right = 0.5 + 0.5x (a linear pan law: -6 dB each at
+center). The merger's inputs are mono, so a stereo input is **downmixed to mono** before panning. No MIX.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    pin["input"]:::wrap --> pL["panLeft gain"]:::ar --> pm["merger<br/>(L, R)"]:::dsp
+    pin --> pR["panRight gain"]:::ar --> pm
+    pm --> pbyp["bypass (wet)"]:::ar --> pout["out"]:::wrap
+    pin --> pbdry["bypassDry"]:::ar --> pout
+    pBYP(["BYPASS"]):::csn -.-> pbdry
+    pBYP -.->|"via inverter"| pbyp
+    pLR(["LEFT_RIGHT"]):::csn -.-> ppl["prePanLeft<br/>(x -0.5)"]:::wrap -.->|"gain"| pL
+    pLR -.-> ppr["prePanRight<br/>(x 0.5)"]:::wrap -.->|"gain"| pR
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef csn fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef ar fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#3b0a0a
+```
+
+### Refactor
+
+1. **Schedule each side directly.** For every LEFT_RIGHT point x, set panLeft to `0.5 - 0.5x` and panRight to
+   `0.5 + 0.5x`. Both are linear in x, so a linear ramp in x is a linear ramp on each gain. The two pre-pan gains
+   and the parameter's sources go away. *Same sound.*
+2. **Shared wrapper** for BYPASS (rare for PAN): no wrapper at all when BYPASS is unused. *Same sound.*
+3. Optional, **changes the sound**: replace all of it with one `StereoPannerNode`. That is an equal-power pan
+   (-3 dB at center, not -6 dB) and it keeps a stereo input stereo instead of folding it to mono, so center-panned
+   tracks get louder and stereo sounds keep their width. Arguably what students expect, but existing mixes
+   would change level.
+
+```mermaid
+---
+config:
+  layout: dagre
+---
+flowchart LR
+    pin["input"]:::wrap --> pL["panLeft gain<br/>0.5 - 0.5·LR (scheduled)"]:::js --> pm["merger<br/>(L, R)"]:::dsp --> pout["next node"]:::wrap
+    pin --> pR["panRight gain<br/>0.5 + 0.5·LR (scheduled)"]:::js --> pm
+    pin2["input"]:::wrap -.->|"or (changes sound)"| sp["StereoPannerNode<br/>pan = LR"]:::js
+    classDef dsp fill:#dbeafe,stroke:#2563eb,color:#0b1b33
+    classDef wrap fill:#f3f4f6,stroke:#9ca3af,color:#111
+    classDef js fill:#dcfce7,stroke:#16a34a,color:#052e16
+```
+
+**After: 4 nodes (input, 2 gains, merger), 0 sources, ~0.28 ms/s (from 1.1). With `StereoPannerNode`: 1 node.**
