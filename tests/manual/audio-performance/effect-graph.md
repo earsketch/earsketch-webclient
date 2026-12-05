@@ -35,7 +35,10 @@ flowchart LR
         direction LR
         e1["node"]:::wrap -->|"solid: audio"| e2["node"]:::wrap
         e3(["source"]):::src -.->|"dotted: control signal<br/>into a parameter"| e4["node"]:::dspAr
+        e5(["source"]):::src ==>|"thick: control signal<br/>into a node's input"| e6["node"]:::wrap
+        e7["node"]:::wrap -->|"dashed: audio path only<br/>under some condition"| e8["node"]:::wrap
     end
+    linkStyle 3 stroke-dasharray:6 4
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
@@ -46,6 +49,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
     style legFill fill:none,stroke:#9ca3af
     style legBorder fill:none,stroke:#9ca3af
     style legEdges fill:none,stroke:#9ca3af
@@ -53,6 +58,8 @@ flowchart LR
 
 - Fill and border are independent: a red-bordered grey box is a wet/dry or bypass gain driven at audio rate, a
   green-bordered blue box is a filter whose parameters are set from JavaScript.
+- Sources follow the same border rule: an automation source (offset scheduled from JavaScript) has a
+  green border; an LFO whose frequency is driven by a parameter signal has a red one.
 - Red wins over green: a node with a plain base value plus an LFO connected on top (a chorus or flanger delay,
   a phaser allpass) has a red border.
 - One box is one node, except: an orange box labeled "(3 nodes)" is one `makeParam` parameter (2
@@ -108,6 +115,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
     style rebuilt fill:none,stroke:#6b7280,stroke-width:2px,stroke-dasharray:6 4
     style R1 fill:none,stroke:#9ca3af,stroke-width:1.5px
     style R2 fill:none,stroke:#9ca3af,stroke-width:1.5px
@@ -169,25 +178,27 @@ config:
   layout: dagre
 ---
 flowchart LR
-    vin["input"]:::wrap --> vgain["volume gain<br/>= 0 + default + gate·auto"]:::dspAr --> vwet["bypass (wet)<br/>= 1 - b"]:::wrapAr --> vout["out"]:::wrap
-    vin --> vdry["bypassDry<br/>= 0 + b"]:::wrapAr --> vout
+    vin["input"]:::wrap --> vgain["volume gain<br/>= 0 + default + gate·auto"]:::dspAr --> vwet["bypass (wet)<br/>= 1 - gate·b"]:::wrapAr --> vout["out"]:::wrap
+    vin --> vdry["bypassDry<br/>= 0 + 0 + gate·b"]:::wrapAr --> vout
     subgraph GAINp["GAIN parameter: 3 nodes"]
         gDef(["default source<br/>offset 1.0 (0 dB)"]):::src
-        gAuto(["automation source<br/>offset = value - 1.0"]):::src --> gGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrap
+        gAuto(["automation source<br/>offset 0, then value - 1.0<br/>once scheduled"]):::srcJs ==> gGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrapJs
     end
     gDef -.->|"gain"| vgain
     gGate -.->|"gain"| vgain
     subgraph BYPp["BYPASS parameter: 3 nodes"]
         bDef(["default source<br/>offset 0"]):::src
-        bAuto(["automation source<br/>offset = b"]):::src --> bGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrap
+        bAuto(["automation source<br/>offset 0, then b<br/>once scheduled"]):::srcJs ==> bGate["gate<br/>(1, or 0 if DAW-bypassed)"]:::wrapJs
     end
     bDef -.->|"gain"| vdry
     bGate -.->|"gain"| vdry
-    bDef --> inv["inverter<br/>(x -1)"]:::wrap
-    bGate --> inv
+    bDef ==> inv["inverter<br/>(x -1)"]:::wrap
+    bGate ==> inv
     inv -.->|"gain (adds -b to 1)"| vwet
+    vin -->|"only when every automated<br/>param is DAW-bypassed"| vout
     style GAINp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
     style BYPp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    linkStyle 14 stroke-dasharray:6 4
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
@@ -198,6 +209,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### PAN: 16 nodes, 4 sources, 4 audio-rate gains
@@ -230,6 +243,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### COMPRESSOR: 15 nodes, 6 sources, 2 audio-rate gains + 2 k-rate compressor params
@@ -261,6 +276,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### DISTORTION: 17 nodes, 4 sources, 4 audio-rate gains
@@ -292,6 +309,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### WAH: 18 nodes, 6 sources, 4 audio-rate gains + 1 biquad frequency
@@ -324,6 +343,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### PITCHSHIFT: 18 nodes, 6 sources, 4 audio-rate gains + 1 worklet param
@@ -356,6 +377,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### FILTER: 21 nodes, 8 sources, 4 audio-rate gains + 2 biquad params
@@ -389,6 +412,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### DELAY: 22 nodes, 8 sources, 5 audio-rate gains + 1 delayTime
@@ -423,6 +448,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### BANDPASS: 24 nodes, 10 sources, 4 audio-rate gains + 2 biquad params
@@ -457,6 +484,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### TREMOLO: 25 nodes, 8 sources + 1 LFO, 6 audio-rate gains + 1 oscillator frequency
@@ -475,7 +504,7 @@ flowchart LR
     tin --> tdry["dryLevel"]:::wrapAr --> tbyp
     tin --> tbdry["bypassDry"]:::wrapAr --> tout
     tig --> tfb["feedback<br/>(x0.2)"]:::dsp --> tsd["1-sample delay"]:::dsp --> tig
-    tlfo(["LFO oscillator<br/>(always running)"]):::src --> tlg["LFO depth gain"]:::dspAr
+    tlfo(["LFO oscillator<br/>(always running)"]):::srcAr ==> tlg["LFO depth gain"]:::dspAr
     tlg -.->|"gain"| tig
     tFREQ(["TREMOLO_FREQ<br/>(3 nodes)"]):::src -.->|"frequency"| tlfo
     tAMT(["TREMOLO_AMOUNT<br/>(3 nodes)"]):::src -.->|"gain"| tlg
@@ -493,6 +522,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### RINGMOD: 25 nodes, 8 sources + 1 LFO, 6 audio-rate gains + 1 oscillator frequency
@@ -511,7 +542,7 @@ flowchart LR
     gin --> gdry["dryLevel"]:::wrapAr --> gbyp
     gin --> gbdry["bypassDry"]:::wrapAr --> gout
     gig --> gfb["feedback gain"]:::dspAr --> gsd["1-sample delay"]:::dsp --> gig
-    glfo(["LFO oscillator<br/>(always running)"]):::src --> grg["ringGain<br/>(x1)"]:::dsp
+    glfo(["LFO oscillator<br/>(always running)"]):::srcAr ==> grg["ringGain<br/>(x1)"]:::dsp
     grg -.->|"gain"| gig
     gMOD(["RINGMOD_MODFREQ<br/>(3 nodes)"]):::src -.->|"frequency"| glfo
     gFB(["RINGMOD_FEEDBACK<br/>(3 nodes)"]):::src -.->|"gain"| gfb
@@ -529,6 +560,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### FLANGER: 27 nodes, 10 sources + 1 LFO, 5 audio-rate gains + 1 delayTime + 1 oscillator frequency
@@ -547,7 +580,7 @@ flowchart LR
     lin --> ldry["dryLevel"]:::wrapAr --> lbyp
     lin --> lbdry["bypassDry"]:::wrapAr --> lout
     ldl --> lfb["feedback gain"]:::dspAr --> ldl
-    llfo(["LFO oscillator<br/>(always running)"]):::src --> llg["LFO depth<br/>(x0.003)"]:::dsp
+    llfo(["LFO oscillator<br/>(always running)"]):::srcAr ==> llg["LFO depth<br/>(x0.003)"]:::dsp
     llg -.->|"delayTime"| ldl
     lLEN(["FLANGER_LENGTH<br/>(3 nodes)"]):::src -.->|"delayTime"| ldl
     lFB(["FLANGER_FEEDBACK<br/>(3 nodes)"]):::src -.->|"gain"| lfb
@@ -566,6 +599,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### PHASER: 34 nodes, 12 sources + 1 LFO, 5 audio-rate gains + 4 biquad frequencies + 1 oscillator frequency
@@ -585,7 +620,7 @@ flowchart LR
     hin --> hdry["dryLevel"]:::wrapAr --> hbyp
     hin --> hbdry["bypassDry"]:::wrapAr --> hout
     ha34 --> hfb["feedback gain"]:::dspAr --> hsd["1-sample delay"]:::dsp --> ha12
-    hlfo(["LFO oscillator<br/>(always running)"]):::src --> hlg["LFO depth<br/>(x300)"]:::dsp
+    hlfo(["LFO oscillator<br/>(always running)"]):::srcAr ==> hlg["LFO depth<br/>(x300)"]:::dsp
     hlg -.->|"x2 frequency"| ha12
     hlg -.->|"x2 frequency"| ha34
     hMIN(["PHASER_RANGEMIN<br/>(3 nodes)"]):::src -.->|"x2 frequency"| ha12
@@ -606,6 +641,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### EQ3BAND: 35 nodes, 16 sources, 4 audio-rate gains + 6 biquad params
@@ -643,6 +680,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### REVERB: 57 nodes, 8 sources, 12 audio-rate gains + 8 biquad frequencies
@@ -676,6 +715,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 #### CHORUS: 65 nodes, 26 sources + 1 LFO, 13 audio-rate gains + 8 delayTimes + 1 oscillator frequency
@@ -696,7 +737,7 @@ flowchart LR
     cin --> cdry["dryLevel"]:::wrapAr --> cbyp
     cin --> cbdry["bypassDry"]:::wrapAr --> cout
     cdl --> cvg["8 voice gains"]:::dspAr
-    clfo(["LFO oscillator<br/>(always running)"]):::src --> clg["LFO depth gain"]:::dspAr
+    clfo(["LFO oscillator<br/>(always running)"]):::srcAr ==> clg["LFO depth gain"]:::dspAr
     clg -.->|"x8 delayTime"| cdl
     cLEN(["CHORUS_LENGTH<br/>(3 nodes)"]):::src -.->|"x8 delayTime"| cdl
     cRATE(["CHORUS_RATE<br/>(3 nodes)"]):::src -.->|"frequency"| clfo
@@ -716,6 +757,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 For one `leak_demo.py` track (VOLUME + REVERB):
@@ -746,8 +789,8 @@ automation, which passes through a gate so it can be bypassed.
 
 ```mermaid
 flowchart LR
-    bypassSrc(["bypass source<br/>offset = default value"]):::src --> p
-    autoSrc(["automation source<br/>offset = value - default"]):::src --> gate["gate gain<br/>1 = on, 0 = bypassed"]:::wrap --> p
+    bypassSrc(["bypass source<br/>offset = default value"]):::src -.-> p
+    autoSrc(["automation source<br/>offset 0, then value - default<br/>once scheduled"]):::srcJs ==> gate["gate gain<br/>1 = on, 0 = bypassed"]:::wrapJs -.-> p
     p["target AudioParam<br/>(.value = 0, driven at audio rate)"]:::dspAr
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
@@ -759,6 +802,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 The three nodes ([`makeParam`](../../../src/audio/effectlibrary.ts), lines 23-49):
@@ -904,8 +949,8 @@ Crossfades between the dry input and the processed signal. An inverter makes `we
 flowchart LR
     inp["input"]:::wrap --> internals["effect internals"]:::dsp --> wet["bypass (wet) gain"]:::wrapAr --> out["out"]:::wrap
     inp --> dry["bypassDry gain"]:::wrapAr --> out
-    BYP["BYPASS param<br/>(3 nodes, 2 sources)"]:::src --> dry
-    BYP --> inv["inverter (gain -1)"]:::wrap --> wet
+    BYP["BYPASS param<br/>(3 nodes, 2 sources)"]:::src -.-> dry
+    BYP ==> inv["inverter (gain -1)"]:::wrap -.-> wet
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
@@ -916,6 +961,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 ### 3c. `MixableEffect`: adds a wet/dry MIX, another 3 gains + the MIX parameter = 6 nodes
@@ -926,8 +973,8 @@ Used by every effect with a MIX parameter (all but VOLUME, PAN, COMPRESSOR, TEMP
 flowchart LR
     inp["input"]:::wrap --> internals["effect DSP"]:::dsp --> wetL["wetLevel gain"]:::wrapAr --> o["to the base wrapper's wet path"]:::wrap
     inp --> dryL["dryLevel gain"]:::wrapAr --> o
-    MIX["MIX param<br/>(3 nodes, 2 sources)"]:::src --> wetL
-    MIX --> inv["inverter (gain -1)"]:::wrap --> dryL
+    MIX["MIX param<br/>(3 nodes, 2 sources)"]:::src -.-> wetL
+    MIX ==> inv["inverter (gain -1)"]:::wrap -.-> dryL
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
@@ -938,6 +985,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 So **every effect with MIX starts at 14 nodes and 4 always-running sources** before doing any audio work
@@ -1048,6 +1097,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 | | Count |
@@ -1081,6 +1132,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 **~70 nodes, 12 always-running sources, 23 audio-rate parameters per track.** Rebuilt on every play and loop
@@ -1113,6 +1166,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 **Still ~70 nodes per track, but 1 copy instead of 2 (loop) + 1 leaked per pass.** This fixes the silence.
@@ -1138,6 +1193,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 | Per track | Stage 0 | Stage 2 |
@@ -1171,6 +1228,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 **~43 nodes per track (from ~70, -39%), 0 always-running sources.** Same sound. Live bypass toggling in the DAW
@@ -1196,6 +1255,8 @@ flowchart LR
     classDef wrapJs fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,color:#111
     classDef wrapJsOpt fill:#f3f4f6,stroke:#16a34a,stroke-width:3px,stroke-dasharray:5 3,color:#111
     classDef src fill:#ffedd5,stroke:#ea580c,color:#3b1300
+    classDef srcAr fill:#ffedd5,stroke:#dc2626,stroke-width:3px,color:#3b1300
+    classDef srcJs fill:#ffedd5,stroke:#16a34a,stroke-width:3px,color:#3b1300
 ```
 
 **~5 nodes per reverb, ~7 per demo track.** Whether either is actually cheaper isn't measured. Convolution cost grows with impulse
