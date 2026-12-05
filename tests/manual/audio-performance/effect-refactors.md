@@ -273,21 +273,21 @@ config:
   layout: dagre
 ---
 flowchart LR
-    vin["<i>GainNode</i><br/>input"]:::wrap --> vgain["<i>GainNode</i><br/>volume gain<br/>= 0 + default + gate·auto"]:::dspAr --> vwet["<i>GainNode</i><br/>bypass (wet)<br/>= 1 - b"]:::wrapAr --> vout["<i>GainNode</i><br/>out"]:::wrap
-    vin --> vdry["<i>GainNode</i><br/>bypassDry<br/>= 0 + b"]:::wrapAr --> vout
-    subgraph GAINp["GAIN parameter: 3 nodes"]
-        gDef(["<i>ConstantSourceNode</i><br/>default source<br/>offset 1.0 (0 dB)"]):::src
-        gAuto(["<i>ConstantSourceNode</i><br/>automation source<br/>offset = value - 1.0"]):::src --> gGate["<i>GainNode</i><br/>gate<br/>1, or 0 if DAW-bypassed"]:::wrap
+    vin["<i>GainNode</i><br/>Input"]:::wrap --> vgain["<i>GainNode</i><br/>Volume Gain<br/>= 0 + default + gate·auto"]:::dspAr --> vwet["<i>GainNode</i><br/>Bypass (Wet)<br/>= 1 - b"]:::wrapAr --> vout["<i>GainNode</i><br/>Out"]:::wrap
+    vin --> vdry["<i>GainNode</i><br/>Bypass Dry<br/>= 0 + b"]:::wrapAr --> vout
+    subgraph GAINp["GAIN Parameter: 3 Nodes"]
+        gDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 1.0 (0 dB)"]):::src
+        gAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset = value - 1.0"]):::src --> gGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrap
     end
     gDef -.->|"gain"| vgain
     gGate -.->|"gain"| vgain
-    subgraph BYPp["BYPASS parameter: 3 nodes"]
-        bDef(["<i>ConstantSourceNode</i><br/>default source<br/>offset 0"]):::src
-        bAuto(["<i>ConstantSourceNode</i><br/>automation source<br/>offset = b"]):::src --> bGate["<i>GainNode</i><br/>gate<br/>1, or 0 if DAW-bypassed"]:::wrap
+    subgraph BYPp["BYPASS Parameter: 3 Nodes"]
+        bDef(["<i>ConstantSourceNode</i><br/>Default Source<br/>Offset 0"]):::src
+        bAuto(["<i>ConstantSourceNode</i><br/>Automation Source<br/>Offset = b"]):::src --> bGate["<i>GainNode</i><br/>Gate<br/>1, or 0 if DAW-bypassed"]:::wrap
     end
     bDef -.->|"gain"| vdry
     bGate -.->|"gain"| vdry
-    bDef --> inv["<i>GainNode</i><br/>inverter<br/>x -1"]:::wrap
+    bDef --> inv["<i>GainNode</i><br/>Inverter<br/>Gain = -1"]:::wrap
     bGate --> inv
     inv -.->|"gain (adds -b to 1)"| vwet
     style GAINp fill:none,stroke:#9ca3af,stroke-dasharray:4 3
@@ -322,7 +322,7 @@ config:
   layout: dagre
 ---
 flowchart LR
-    vin["<i>AudioNode</i><br/>previous node<br/>track gain or previous effect"]:::wrap --> vgain["<i>GainNode</i><br/>volume gain<br/>b + (1-b)·GAIN, scheduled"]:::dspJs --> vnext["<i>AudioNode</i><br/>next node<br/>next effect or mix"]:::wrap
+    vin["<i>AudioNode</i><br/>Previous Node<br/>Track gain or previous effect"]:::wrap --> vgain["<i>GainNode</i><br/>Volume Gain<br/>b + (1-b)·GAIN, scheduled"]:::dspJs --> vnext["<i>AudioNode</i><br/>Next Node<br/>Next effect or mix"]:::wrap
     classDef dsp fill:#dbeafe,stroke:#93c5fd,color:#0b1b33
     classDef dspAr fill:#dbeafe,stroke:#dc2626,stroke-width:3px,color:#0b1b33
     classDef dspJs fill:#dbeafe,stroke:#16a34a,stroke-width:3px,color:#0b1b33
