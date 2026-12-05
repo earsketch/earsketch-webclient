@@ -2136,6 +2136,7 @@ config:
 ---
 flowchart LR
     cin["<i>GainNode</i><br/>Input"]:::wrap
+    cwet["<i>GainNode</i><br/>Wet Level"]:::wrapAr --> cbyp["<i>GainNode</i><br/>Bypass (Wet)"]:::wrapAr --> cout["<i>GainNode</i><br/>Out"]:::wrap
     cin --> cdry["<i>GainNode</i><br/>Dry Level"]:::wrapAr --> cbyp
     cin --> cbdry["<i>GainNode</i><br/>Bypass Dry"]:::wrapAr --> cout
     clfo(["<i>OscillatorNode</i><br/>LFO Oscillator<br/>(always running)"]):::srcAr ==> clg["<i>GainNode</i><br/>LFO Depth Gain"]:::dspAr
