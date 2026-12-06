@@ -164,21 +164,26 @@ clip, so a solo/mute or metronome toggle re-renders every clip. Read them with `
 handlers. Together with lifting the cursor-line and `scriptMatchesDAW` selectors to `Track` (experiment 13), that
 leaves `Clip` with only `xScale` and `trackHeight`, which change only on zoom.
 
-### Suggested order
+### Priority order (from measurements)
 
-**Superseded by measurements:** `daw-measurements.md` (experiment 14) measured every interaction on three songs.
-Re-rendering `Clip` is the largest JavaScript cost everywhere, and five `t()` calls are ~70% of each render;
-`Measureline`, `Timeline`, `Automation`, play arrows and the scroll-sync effect together are ~1-3% of playback
-cost. Its ranking: aria strings built once, then root state out of `DAW` plus memo, then narrower `Clip`
-subscriptions; the canvas threshold is prototyped (`7935f0cc`) and only matters at tens of thousands of clips.
-The original order follows.
+`daw-measurements.md` (experiment 14) measured every interaction on three songs, and its results replace the
+order this section first suggested. Re-rendering `Clip` is the largest JavaScript cost in every interaction.
 
-1. Canvas threshold (1.1) and no label on narrow clips: a few lines, helps every song with `makeBeat`.
-2. Steps 1 and 2 of this plan, extended to `cursorPosition`, `xScroll` and loop dragging (2), and the selector
-   cleanup (4).
-3. Dependency lists and memo for `Measureline`, `Timeline`, `Automation` (3).
-4. Shared waveform images (1.2): removes per-clip canvases and zoom redraws.
-5. Level of detail (1.3) and horizontal virtualization, for extreme scripts.
+1. **Build each clip's aria strings once.** Five `t()` calls are ~70% of every `Clip` render. Caching the strings
+   with `useMemo` (on clip, family props and language) is small and roughly halves the cost of every render
+   that's left.
+2. **Steps 1 and 2 of this plan, extended to all root state.** Move `playPosition`, `cursorPosition`, `xScroll`
+   and loop dragging out of the root `DAW` (section 2), and wrap `Track`/`Clip` in `React.memo` with stable props.
+   This removes nearly all the cost of playing (66% busy on the heavy song), hovering (46%), scrolling (45%) and
+   loop dragging (50%). Medium effort.
+3. **Narrow `Clip`'s subscriptions** (section 4). Lift the cursor line and `scriptMatchesDAW` to `Track`, and read
+   `tracks`, `soloMute` and `metronome` inside the handlers. Fixes freezes on cursor moves, solo/mute and
+   metronome (0.2-0.4 s on the heavy song, 1-2 s on `visual_load.py`). Small.
+4. **Everything else in step 3** (play arrows, scroll-sync effect, `Measureline`/`Timeline`/`Automation`, section
+   3): ~1-3% of playback cost combined. Low value; do it later or when convenient.
+
+The canvas threshold (1.1) is prototyped (`7935f0cc`) and, like shared waveform images (1.2) and level of detail
+(1.3), only matters for scripts with tens of thousands of clips.
 
 Verify each with `scripts/measure-daw-load.js` and `scripts/paint-ab.js` on `visual_load.py` and on a typical
 song, plus the manual checks above (zoom, scroll, hover, loop drag, Tab and Ctrl+I to clips).
