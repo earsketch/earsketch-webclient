@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clip playback benchmark</title>
+<style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #fff; color: #111; }
+    table { border-collapse: collapse; margin: 8px 0 24px; }
+    th, td { padding: 3px 10px; border-bottom: 1px solid #ddd; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+</style>
+</head>
+<body>
+<h1>Clip playback benchmark</h1>
+<p>
+    Standalone (no app code), so it also runs from <code>file://</code>. Measures what clip scheduling costs:
+    sources waiting for their start time, sources that have finished, back-to-back clips vs. one looping source,
+    muted effect chains, and the main-thread cost of creating sources and clearing them.
+    Query options: <code>?n=2000&amp;seconds=30&amp;reps=5&amp;tracks=40</code>. Results go to
+    <code>window.results</code> when done.
+</p>
+<button id="run">Run</button>
+<pre id="status"></pre>
+<div id="out"></div>
+<script type="module">
+const q = new URLSearchParams(location.search)
+const N = +(q.get("n") ?? 2000)            // clip sources per case
+const SECONDS = +(q.get("seconds") ?? 30)  // rendered audio per case
+const REPS = +(q.get("reps") ?? 5)         // timed repetitions (median reported)
+const TRACKS = +(q.get("tracks") ?? 40)    // effect chains in the mute cases
+const RATE = 44100
+
+const status = document.getElementById("status")
+const log = msg => { status.textContent += msg + "\n" }
+const median = xs => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]
+
+function noise(seconds, ctx) {
+    const b = new AudioBuffer({ numberOfChannels: 2, length: Math.max(1, Math.round(RATE * seconds)), sampleRate: RATE })
+    for (let c = 0; c < 2; c++) {
+        const d = b.getChannelData(c)
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 0.2 - 0.1
+    }
+    return b
+}
+const clipBuffer = noise(1)
+
+// Render-time cases. `build(ctx)` sets up the graph; we time startRendering().
+async function renderMs(build) {
+    const times = []
+    for (let r = 0; r <= REPS; r++) {
+        const ctx = new OfflineAudioContext(2, RATE * SECONDS, RATE)
+        build(ctx)
+        const t0 = performance.now()
+        await ctx.startRendering()
+        if (r > 0) times.push(performance.now() - t0) // r = 0 is a warm-up
+    }
+    return median(times)
+}
+
+function baseline(ctx) {
+    const s = new AudioBufferSourceNode(ctx, { buffer: clipBuffer, loop: true })
+    s.connect(ctx.destination)
+    s.start(0)
+}
+
+// N sources on one gain, like one track. `when(i)` gives each start time, `len(i)` its duration.
+function sources(ctx, n, when, len) {
+    const g = new GainNode(ctx)
+    g.connect(ctx.destination)
+    for (let i = 0; i < n; i++) {
+        const s = new AudioBufferSourceNode(ctx, { buffer: clipBuffer })
+        s.connect(g)
+        s.start(when(i), 0, len(i))
+    }
+}
+
+// An effect-like chain: 8 lowpass biquads, each frequency driven by a ConstantSourceNode (like makeParam).
+function chain(ctx, input, output) {
+    let last = input
+    for (let i = 0; i < 8; i++) {
+        const f = new BiquadFilterNode(ctx, { type: "lowpass", frequency: 0 })
+        const p = new ConstantSourceNode(ctx, { offset: 2000 + i * 100 })
+        p.connect(f.frequency)
+        p.start()
+        last.connect(f)
+        last = f
+    }
+    if (output) last.connect(output)
+}
+
+function tracks(ctx, mode) {
+    for (let t = 0; t < TRACKS; t++) {
+        const s = new AudioBufferSourceNode(ctx, { buffer: clipBuffer, loop: true })
+        const g = new GainNode(ctx, { gain: mode === "playing" ? 1 : 0 })
+        s.connect(g)
+        s.start(0)
+        chain(ctx, g, mode === "disconnected" ? null : ctx.destination)
+    }
+}
+
+const renderCases = [
+    ["baseline: 1 looping source", ctx => baseline(ctx)],
+    [`${N} sources waiting (start after the render ends)`, ctx => { baseline(ctx); sources(ctx, N, () => SECONDS + 1, () => 1) }],
+    [`${N} sources finished in the first 0.5 s (20 ms each)`, ctx => { baseline(ctx); sources(ctx, N, i => 0.5 * i / N, () => 0.02) }],
+    [`${N} sources back to back across the render`, ctx => sources(ctx, N, i => SECONDS * i / N, () => SECONDS / N)],
+    [`${SECONDS} sources back to back, 1 s each (a looped clip)`, ctx => sources(ctx, SECONDS, i => i, () => 1)],
+    ["1 source, loop = true (the same looped clip)", ctx => baseline(ctx)],
+    [`${TRACKS} tracks × 8 biquads (param-driven), playing`, ctx => tracks(ctx, "playing")],
+    [`${TRACKS} tracks × 8 biquads, muted (gain 0 before the chain)`, ctx => tracks(ctx, "muted")],
+    [`${TRACKS} tracks × 8 biquads, muted and chain disconnected`, ctx => tracks(ctx, "disconnected")],
+]
+
+// Main-thread cases: time a synchronous block, median of REPS.
+function mainMs(fn) {
+    const times = []
+    for (let r = 0; r <= REPS; r++) {
+        const ctx = new OfflineAudioContext(2, RATE, RATE)
+        const t0 = performance.now()
+        fn(ctx)
+        if (r > 0) times.push(performance.now() - t0)
+    }
+    return median(times)
+}
+
+function makeSources(ctx, n) {
+    const g = new GainNode(ctx)
+    const out = []
+    for (let i = 0; i < n; i++) {
+        const s = new AudioBufferSourceNode(ctx, { buffer: clipBuffer })
+        s.start(i * 0.5, 0, 0.5)
+        s.connect(g)
+        out.push(s)
+    }
+    return out
+}
+
+// checkOverlap from src/app/postRun.ts, as on main (full inner scan) and with an early exit.
+function makeClips(n) {
+    // Random short sections over 64 measures, seeded so both versions get the same clips.
+    let seed = 12345
+    const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+    return Array.from({ length: n }, () => {
+        const measure = 1 + rand() * 64
+        const len = 0.0625 + rand() * 0.25
+        return { measure, start: 1, end: 1 + len }
+    })
+}
+function checkOverlap(clips, early) {
+    const margin = 0.001
+    clips.sort((a, b) => a.measure - b.measure)
+    for (let i = 0; i < clips.length; i++) {
+        const clip = clips[i]
+        const clipEnd = clip.measure + clip.end - clip.start
+        for (let j = i + 1; j < clips.length;) {
+            const other = clips[j]
+            if (early && other.measure >= clipEnd - margin) break
+            const otherEnd = other.measure + other.end - other.start
+            if (clip.measure < (otherEnd - margin) && clipEnd > (other.measure + margin)) clips.splice(j, 1)
+            else j++
+        }
+    }
+    return clips.length
+}
+function overlapMs(n, early) {
+    const times = []
+    let kept
+    for (let r = 0; r <= REPS; r++) {
+        const clips = makeClips(n)
+        const t0 = performance.now()
+        kept = checkOverlap(clips, early)
+        if (r > 0) times.push(performance.now() - t0)
+    }
+    return [median(times), kept]
+}
+
+const mainCases = [
+    [`create + connect + start ${N} sources`, ctx => makeSources(ctx, N)],
+    [`stop + setTimeout(disconnect) per source, ${N} sources (scheduling only)`, ctx => {
+        const ss = makeSources(ctx, N)
+        const t0 = performance.now()
+        for (const s of ss) { s.stop(1); setTimeout(() => s.disconnect(), 0) }
+        return performance.now() - t0
+    }],
+    [`stop per source + 1 setTimeout for all, ${N} sources (scheduling only)`, ctx => {
+        const ss = makeSources(ctx, N)
+        const t0 = performance.now()
+        for (const s of ss) s.stop(1)
+        setTimeout(() => { for (const s of ss) s.disconnect() }, 0)
+        return performance.now() - t0
+    }],
+    [`ended listener + indexOf/splice, ${N} sources (all removals)`, ctx => {
+        const ss = makeSources(ctx, N)
+        const list = [...ss]
+        const t0 = performance.now()
+        for (const s of ss) { const i = list.indexOf(s); if (i !== -1) list.splice(i, 1) }
+        return performance.now() - t0
+    }],
+    [`same with a Set, ${N} sources`, ctx => {
+        const ss = makeSources(ctx, N)
+        const set = new Set(ss)
+        const t0 = performance.now()
+        for (const s of ss) set.delete(s)
+        return performance.now() - t0
+    }],
+]
+
+async function run() {
+    const results = { n: N, seconds: SECONDS, reps: REPS, tracks: TRACKS, userAgent: navigator.userAgent, render: {}, main: {}, overlap: {} }
+    const out = document.getElementById("out")
+    let html = `<h2>Render thread (ms to render ${SECONDS} s; ÷ ${SECONDS} = ms per audio second)</h2><table><tr><th>Case</th><th>ms</th><th>ms/s</th></tr>`
+    for (const [name, build] of renderCases) {
+        log("render: " + name)
+        const ms = await renderMs(build)
+        results.render[name] = ms
+        html += `<tr><td>${name}</td><td>${ms.toFixed(1)}</td><td>${(ms / SECONDS).toFixed(2)}</td></tr>`
+    }
+    html += "</table><h2>Main thread (ms)</h2><table><tr><th>Case</th><th>ms</th></tr>"
+    for (const [name, fn] of mainCases) {
+        log("main: " + name)
+        // Cases that return a number time only part of their block.
+        const times = []
+        for (let r = 0; r <= REPS; r++) {
+            const ctx = new OfflineAudioContext(2, RATE, RATE)
+            const t0 = performance.now()
+            const inner = fn(ctx)
+            const total = performance.now() - t0
+            if (r > 0) times.push(typeof inner === "number" ? inner : total)
+            await new Promise(resolve => setTimeout(resolve, 20)) // let queued timers run
+        }
+        const ms = median(times)
+        results.main[name] = ms
+        html += `<tr><td>${name}</td><td>${ms.toFixed(2)}</td></tr>`
+    }
+    html += "</table><h2>checkOverlap, one track (ms)</h2><table><tr><th>Clips</th><th>full scan</th><th>early exit</th><th>kept</th></tr>"
+    for (const n of [500, 2000, 10000]) {
+        log("overlap: " + n)
+        const [full, kept] = overlapMs(n, false)
+        const [early, kept2] = overlapMs(n, true)
+        results.overlap[n] = { full, early, kept, kept2 }
+        html += `<tr><td>${n}</td><td>${full.toFixed(2)}</td><td>${early.toFixed(2)}</td><td>${kept} / ${kept2}</td></tr>`
+    }
+    html += "</table>"
+    out.innerHTML = html
+    log("done")
+    window.results = results
+}
+
+document.getElementById("run").onclick = run
+if (q.get("auto") === "1") run()
+</script>
+</body>
+</html>

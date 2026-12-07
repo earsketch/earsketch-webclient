@@ -1,0 +1,70 @@
+{
+  "short_loop_8s": {
+    "tracks": 16,
+    "clipsPerPass": 512,
+    "loop": 8,
+    "passes": 4,
+    "reps": 5,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+    "render": {
+      "today: whole next pass at each pass start": {
+        "ms": 1562.7999992370605,
+        "msPerS": 48.83749997615814,
+        "created": 2048
+      },
+      "lookahead: 3 s window, 1 s tick": {
+        "ms": 459.80000019073486,
+        "msPerS": 14.368750005960464,
+        "created": 2048
+      },
+      "lookahead: 1 s window, 0.25 s tick": {
+        "ms": 251.69999980926514,
+        "msPerS": 7.8656249940395355,
+        "created": 2048
+      },
+      "pre-mixed: 1 looping source per track": {
+        "ms": 89.19999980926514,
+        "msPerS": 2.7874999940395355,
+        "created": 16
+      }
+    },
+    "mixdown": {
+      "ms": 19.90000057220459,
+      "mb": 45.1584
+    }
+  },
+  "whole_song_64s": {
+    "tracks": 16,
+    "clipsPerPass": 1024,
+    "loop": 64,
+    "passes": 2,
+    "reps": 3,
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
+    "render": {
+      "today: whole next pass at each pass start": {
+        "ms": 10086.70000076294,
+        "msPerS": 78.80234375596046,
+        "created": 2048
+      },
+      "lookahead: 3 s window, 1 s tick": {
+        "ms": 772.9000005722046,
+        "msPerS": 6.038281254470348,
+        "created": 2048
+      },
+      "lookahead: 1 s window, 0.25 s tick": {
+        "ms": 535.6000003814697,
+        "msPerS": 4.184375002980232,
+        "created": 2048
+      },
+      "pre-mixed: 1 looping source per track": {
+        "ms": 337.5,
+        "msPerS": 2.63671875,
+        "created": 16
+      }
+    },
+    "mixdown": {
+      "ms": 145.30000019073486,
+      "mb": 361.2672
+    }
+  }
+}

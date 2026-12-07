@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loop scheduling benchmark</title>
+<style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; background: #fff; color: #111; }
+    table { border-collapse: collapse; margin: 8px 0 24px; }
+    th, td { padding: 3px 10px; border-bottom: 1px solid #ddd; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+</style>
+</head>
+<body>
+<h1>Loop scheduling benchmark</h1>
+<p>
+    Standalone (no app code). Compares ways to play the clip sources of a looping region, using
+    <code>OfflineAudioContext.suspend()</code> to create sources at the render times the player would.
+    Query options: <code>?tracks=16&amp;clips=32&amp;loop=8&amp;passes=4&amp;reps=5</code>.
+    Results go to <code>window.results</code>.
+</p>
+<button id="run">Run</button>
+<pre id="status"></pre>
+<div id="out"></div>
+<script type="module">
+const q = new URLSearchParams(location.search)
+const TRACKS = +(q.get("tracks") ?? 16)  // tracks
+const CLIPS = +(q.get("clips") ?? 32)    // clips per track per pass, back to back
+const LOOP = +(q.get("loop") ?? 8)       // loop length in seconds (4 measures at 120 BPM)
+const PASSES = +(q.get("passes") ?? 4)   // passes rendered
+const REPS = +(q.get("reps") ?? 5)
+const RATE = 44100
+const SECONDS = LOOP * PASSES
+const CLIP_LEN = LOOP / CLIPS
+
+const status = document.getElementById("status")
+const log = msg => { status.textContent += msg + "\n" }
+const median = xs => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]
+
+// One short noise buffer per track (stands in for sliced/stretched clip buffers).
+const buffers = Array.from({ length: TRACKS }, () => {
+    const b = new AudioBuffer({ numberOfChannels: 2, length: Math.round(RATE * CLIP_LEN), sampleRate: RATE })
+    for (let c = 0; c < 2; c++) {
+        const d = b.getChannelData(c)
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 0.2 - 0.1
+    }
+    return b
+})
+
+// Clips of one pass: [track, offset in the pass].
+const clips = []
+for (let t = 0; t < TRACKS; t++) for (let i = 0; i < CLIPS; i++) clips.push([t, i * CLIP_LEN])
+clips.sort((a, b) => a[1] - b[1])
+
+function setup(ctx) {
+    const gains = buffers.map(() => { const g = new GainNode(ctx); g.connect(ctx.destination); return g })
+    const counts = { created: 0, maxWaiting: 0 }
+    const play = (t, when) => {
+        const s = new AudioBufferSourceNode(ctx, { buffer: buffers[t] })
+        s.connect(gains[t])
+        s.start(when, 0, CLIP_LEN)
+        counts.created++
+    }
+    return { gains, play, counts }
+}
+
+// Today (main and the loop-graph branch): pass 0 at Play; at each pass start, the whole next pass.
+function today(ctx) {
+    const { play, counts } = setup(ctx)
+    const schedulePass = p => { for (const [t, off] of clips) play(t, p * LOOP + off) }
+    schedulePass(0)
+    for (let p = 0; p < PASSES - 1; p++) {
+        ctx.suspend(p * LOOP + 1 / RATE * 128).then(() => { schedulePass(p + 1); ctx.resume() })
+    }
+    return counts
+}
+
+// Lookahead: a tick every TICK s schedules clips starting in [cursor, now + WINDOW), wrapping at the loop end.
+function lookahead(ctx, windowS = 3, tick = 1) {
+    const { play, counts } = setup(ctx)
+    let cursor = 0 // absolute time scheduled up to
+    const fill = now => {
+        const until = Math.min(now + windowS, SECONDS)
+        while (cursor < until) {
+            const pass = Math.floor(cursor / LOOP + 1e-9)
+            const passEnd = Math.min((pass + 1) * LOOP, until)
+            for (const [t, off] of clips) {
+                const when = pass * LOOP + off
+                if (when >= cursor && when < passEnd) play(t, when)
+            }
+            cursor = passEnd
+        }
+    }
+    fill(0)
+    // suspend() times are rounded to render quanta; tick a quantum after each whole second.
+    for (let now = tick; now < SECONDS; now += tick) {
+        ctx.suspend(now).then(() => { fill(now); ctx.resume() })
+    }
+    return counts
+}
+
+// Pre-mixed: each track's pass mixed into one buffer in JS, played by one looping source per track.
+function premix(ctx, mixed) {
+    for (let t = 0; t < TRACKS; t++) {
+        const g = new GainNode(ctx)
+        g.connect(ctx.destination)
+        const s = new AudioBufferSourceNode(ctx, { buffer: mixed[t], loop: true, loopStart: 0, loopEnd: LOOP })
+        s.connect(g)
+        s.start(0)
+    }
+    return { created: TRACKS }
+}
+
+function mixdown() {
+    const len = Math.round(RATE * LOOP)
+    const mixed = buffers.map(() => new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: RATE }))
+    for (const [t, off] of clips) {
+        const at = Math.round(off * RATE)
+        for (let c = 0; c < 2; c++) {
+            const src = buffers[t].getChannelData(c)
+            const dst = mixed[t].getChannelData(c)
+            const n = Math.min(src.length, len - at)
+            for (let i = 0; i < n; i++) dst[at + i] += src[i]
+        }
+    }
+    return mixed
+}
+
+async function renderMs(build) {
+    const times = []
+    let counts
+    for (let r = 0; r <= REPS; r++) {
+        const ctx = new OfflineAudioContext(2, RATE * SECONDS, RATE)
+        counts = build(ctx)
+        const t0 = performance.now()
+        await ctx.startRendering()
+        if (r > 0) times.push(performance.now() - t0)
+    }
+    return [median(times), counts]
+}
+
+async function run() {
+    const results = { tracks: TRACKS, clipsPerPass: TRACKS * CLIPS, loop: LOOP, passes: PASSES, reps: REPS, userAgent: navigator.userAgent, render: {}, mixdown: {} }
+    // Mix-down cost and memory.
+    const mt = []
+    let mixed
+    for (let r = 0; r <= REPS; r++) {
+        const t0 = performance.now()
+        mixed = mixdown()
+        if (r > 0) mt.push(performance.now() - t0)
+    }
+    results.mixdown = { ms: median(mt), mb: TRACKS * 2 * RATE * LOOP * 4 / 1e6 }
+
+    const cases = [
+        ["today: whole next pass at each pass start", ctx => today(ctx)],
+        ["lookahead: 3 s window, 1 s tick", ctx => lookahead(ctx, 3, 1)],
+        ["lookahead: 1 s window, 0.25 s tick", ctx => lookahead(ctx, 1, 0.25)],
+        ["pre-mixed: 1 looping source per track", ctx => premix(ctx, mixed)],
+    ]
+    let html = `<p>${TRACKS} tracks × ${CLIPS} clips per pass = ${TRACKS * CLIPS} clips; ${LOOP} s loop × ${PASSES} passes.</p>`
+    html += `<h2>Render thread</h2><table><tr><th>Case</th><th>sources created</th><th>ms to render ${SECONDS} s</th><th>ms/s</th></tr>`
+    for (const [name, build] of cases) {
+        log("render: " + name)
+        const [ms, counts] = await renderMs(build)
+        results.render[name] = { ms, msPerS: ms / SECONDS, created: counts.created }
+        html += `<tr><td>${name}</td><td>${counts.created}</td><td>${ms.toFixed(1)}</td><td>${(ms / SECONDS).toFixed(2)}</td></tr>`
+    }
+    html += `</table><p>Mix-down in JS: ${results.mixdown.ms.toFixed(1)} ms, ${results.mixdown.mb.toFixed(1)} MB.</p>`
+    document.getElementById("out").innerHTML = html
+    log("done")
+    window.results = results
+}
+
+document.getElementById("run").onclick = run
+if (q.get("auto") === "1") run()
+</script>
+</body>
+</html>

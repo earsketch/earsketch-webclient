@@ -1,0 +1,178 @@
+{
+ "n": 20,
+ "seconds": 20,
+ "reps": 5,
+ "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+ "hardwareConcurrency": 10,
+ "nodes": {
+  "baseline_ms": 6,
+  "rows": [
+   {
+    "name": "AudioWorkletNode (pitchshifter)",
+    "ms_per_audio_s": 17.017,
+    "copies_per_core": 59
+   },
+   {
+    "name": "DynamicsCompressorNode",
+    "ms_per_audio_s": 1.966,
+    "copies_per_core": 509
+   },
+   {
+    "name": "BiquadFilterNode (audio-rate frequency)",
+    "ms_per_audio_s": 0.772,
+    "copies_per_core": 1296
+   },
+   {
+    "name": "BiquadFilterNode (fixed)",
+    "ms_per_audio_s": 0.593,
+    "copies_per_core": 1686
+   },
+   {
+    "name": "OscillatorNode",
+    "ms_per_audio_s": 0.345,
+    "copies_per_core": 2903
+   },
+   {
+    "name": "DelayNode (audio-rate delayTime)",
+    "ms_per_audio_s": 0.26,
+    "copies_per_core": 3842
+   },
+   {
+    "name": "DelayNode (fixed)",
+    "ms_per_audio_s": 0.218,
+    "copies_per_core": 4577
+   },
+   {
+    "name": "WaveShaperNode",
+    "ms_per_audio_s": 0.199,
+    "copies_per_core": 5025
+   },
+   {
+    "name": "ChannelMergerNode (2 in)",
+    "ms_per_audio_s": 0.11,
+    "copies_per_core": 9112
+   },
+   {
+    "name": "GainNode (audio-rate gain)",
+    "ms_per_audio_s": 0.092,
+    "copies_per_core": 10870
+   },
+   {
+    "name": "GainNode (fixed)",
+    "ms_per_audio_s": 0.055,
+    "copies_per_core": 18100
+   },
+   {
+    "name": "ConstantSourceNode",
+    "ms_per_audio_s": 0.05,
+    "copies_per_core": 19900
+   },
+   {
+    "name": "AudioBufferSourceNode (stereo)",
+    "ms_per_audio_s": 0.05,
+    "copies_per_core": 19802
+   }
+  ]
+ },
+ "effects": {
+  "baseline_ms": 5.9,
+  "rows": [
+   {
+    "name": "PITCHSHIFT",
+    "ms_per_audio_s": 18.205,
+    "copies_per_core": 55,
+    "nodes": 18
+   },
+   {
+    "name": "REVERB",
+    "ms_per_audio_s": 11.749,
+    "copies_per_core": 85,
+    "nodes": 57
+   },
+   {
+    "name": "PHASER",
+    "ms_per_audio_s": 9.287,
+    "copies_per_core": 108,
+    "nodes": 34
+   },
+   {
+    "name": "CHORUS",
+    "ms_per_audio_s": 7.409,
+    "copies_per_core": 135,
+    "nodes": 65
+   },
+   {
+    "name": "EQ3BAND",
+    "ms_per_audio_s": 4.223,
+    "copies_per_core": 237,
+    "nodes": 35
+   },
+   {
+    "name": "FLANGER",
+    "ms_per_audio_s": 2.875,
+    "copies_per_core": 348,
+    "nodes": 27
+   },
+   {
+    "name": "RINGMOD",
+    "ms_per_audio_s": 2.551,
+    "copies_per_core": 392,
+    "nodes": 25
+   },
+   {
+    "name": "TREMOLO",
+    "ms_per_audio_s": 2.477,
+    "copies_per_core": 404,
+    "nodes": 25
+   },
+   {
+    "name": "COMPRESSOR",
+    "ms_per_audio_s": 2.413,
+    "copies_per_core": 414,
+    "nodes": 15
+   },
+   {
+    "name": "BANDPASS",
+    "ms_per_audio_s": 2.178,
+    "copies_per_core": 459,
+    "nodes": 24
+   },
+   {
+    "name": "FILTER",
+    "ms_per_audio_s": 2.096,
+    "copies_per_core": 477,
+    "nodes": 21
+   },
+   {
+    "name": "WAH",
+    "ms_per_audio_s": 1.911,
+    "copies_per_core": 523,
+    "nodes": 18
+   },
+   {
+    "name": "DELAY",
+    "ms_per_audio_s": 1.787,
+    "copies_per_core": 560,
+    "nodes": 22
+   },
+   {
+    "name": "DISTORTION",
+    "ms_per_audio_s": 1.386,
+    "copies_per_core": 721,
+    "nodes": 17
+   },
+   {
+    "name": "PAN",
+    "ms_per_audio_s": 1.096,
+    "copies_per_core": 913,
+    "nodes": 16
+   },
+   {
+    "name": "VOLUME",
+    "ms_per_audio_s": 0.772,
+    "copies_per_core": 1296,
+    "nodes": 12
+   }
+  ]
+ }
+}

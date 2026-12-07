@@ -176,6 +176,15 @@ function roundUpToDivision(seconds: number, tempo: number) {
 
 const clipCache = new Map<string, AudioBuffer>()
 
+// Size of the sliced/time-stretched clip cache (for the Debug panel).
+export function getClipCacheStats() {
+    let bytes = 0
+    for (const buffer of clipCache.values()) {
+        bytes += buffer.length * buffer.numberOfChannels * 4
+    }
+    return { entries: clipCache.size, bytes }
+}
+
 function sliceAudioBuffer(buffer: AudioBuffer, start: number, end: number, tempo: number) {
     // Extract a range of samples from an audio buffer
     const startIndex = ESUtils.measureToTime(start, tempo) * buffer.sampleRate

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react"
+import React, { useEffect, useLayoutEffect, useState, useRef } from "react"
 import { useSelector, useDispatch } from "react-redux"
 import { useTranslation } from "react-i18next"
 import i18n from "i18next"
@@ -47,7 +47,7 @@ function onCtrlI(e: React.KeyboardEvent, action: () => void) {
     }
 }
 
-const Header = ({ playPosition, setPlayPosition }: { playPosition: number, setPlayPosition: (a: number) => void }) => {
+const Header = () => {
     const dispatch = useDispatch()
     const hideDAW = useSelector(appState.selectHideDAW)
     const playLength = useSelector(daw.selectPlayLength)
@@ -71,7 +71,7 @@ const Header = ({ playPosition, setPlayPosition }: { playPosition: number, setPl
 
     const playbackEndedCallback = () => {
         dispatch(daw.setPlaying(false))
-        setPlayPosition(1)
+        playPosition.set(1)
     }
 
     const play = (range?: { start: number, end: number }) => {
@@ -90,13 +90,13 @@ const Header = ({ playPosition, setPlayPosition }: { playPosition: number, setPl
 
         if (range) {
             player.startPreview()
-        } else if (playPosition >= playLength) {
-            setPlayPosition(loop.selection ? loop.start : 1)
+        } else if (playPosition.get() >= playLength) {
+            playPosition.set(loop.selection ? loop.start : 1)
         }
 
         player.callbacks.onStartedCallback = playbackStartedCallback
         player.callbacks.onFinishedCallback = playbackEndedCallback
-        player.play(range?.start ?? playPosition, 0, range?.end ?? 0)
+        player.play(range?.start ?? playPosition.get(), 0, range?.end ?? 0)
         uiLogger.event("play", "daw", { preview: !!range })
 
         // player does not preserve volume state between plays
@@ -149,7 +149,7 @@ const Header = ({ playPosition, setPlayPosition }: { playPosition: number, setPl
         if (playing) {
             dispatch(daw.setPendingPosition(pos))
         } else {
-            setPlayPosition(pos)
+            playPosition.set(pos)
         }
     }
 
@@ -454,6 +454,11 @@ const drawWaveform = (element: HTMLElement, waveform: number[], width: number, h
     ctx.closePath()
 }
 
+// Clips narrower than this get no waveform canvas: the waveform (30 bins per measure) can't be seen, and every
+// canvas costs paint time and a GPU context. With tens of thousands of canvases, Chrome keeps evicting and
+// restoring their contexts, which keeps the page busy even when idle.
+const MIN_WAVEFORM_WIDTH = 8
+
 const Clip = ({ color, clip, familyRange, familyIndex, familySize, familyHasLoopChildren }: { color: daw.Color, clip: types.Clip, familyRange?: { start: number, end: number }, familyIndex: number, familySize: number, familyHasLoopChildren: boolean }) => {
     const xScale = useSelector(daw.selectXScale)
     const trackHeight = useSelector(daw.selectTrackHeight)
@@ -499,12 +504,14 @@ const Clip = ({ color, clip, familyRange, familyIndex, familySize, familyHasLoop
     const clipAriaLabel = t("ariaDescriptors:daw.clipDescriptionTab", { track: clip.track, start: clip.measure.toFixed(2), end: singleClipEnd.toFixed(2), type: clipTypeForTab, filekey: clip.filekey })
     const familyAriaLabel = t("ariaDescriptors:daw.clipDescription", { track: clip.track, start: playStart.toFixed(2), end: playEnd.toFixed(2), type: clipType, filekey: clip.filekey, callStack: sourceLineDesc })
 
+    const showWaveform = width >= MIN_WAVEFORM_WIDTH
+
     useEffect(() => {
-        if (element.current && WaveformCache.checkIfExists(clip)) {
+        if (showWaveform && element.current && WaveformCache.checkIfExists(clip)) {
             const waveform = WaveformCache.get(clip)
             drawWaveform(element.current, waveform, width, trackHeight)
         }
-    }, [clip, xScale, trackHeight])
+    }, [clip, xScale, trackHeight, showWaveform])
 
     return <button
         ref={element}
@@ -568,7 +575,7 @@ const Clip = ({ color, clip, familyRange, familyIndex, familySize, familyHasLoop
     >
         <div className="clipWrapper">
             <div style={{ width: width + "px" }} className="clipName prevent-selection">{clip.filekey}</div>
-            <canvas></canvas>
+            {showWaveform && <canvas></canvas>}
         </div>
     </button>
 }
@@ -648,8 +655,8 @@ const Automation = ({ effect, parameter, color, envelope, bypass, mute, showName
     </div>
 }
 
-const MixTrack = ({ color, bypass, toggleBypass, track, xScroll }: {
-    color: daw.Color, bypass: string[], toggleBypass: (a: string) => void, track: types.Track, xScroll: number
+const MixTrack = ({ color, bypass, toggleBypass, track }: {
+    color: daw.Color, bypass: string[], toggleBypass: (a: string) => void, track: types.Track
 }) => {
     const playLength = useSelector(daw.selectPlayLength)
     const xScale = useSelector(daw.selectXScale)
@@ -666,7 +673,7 @@ const MixTrack = ({ color, bypass, toggleBypass, track, xScroll }: {
     return <div style={{ width: X_OFFSET + xScale(playLength) + "px" }}>
         <h3 className="sr-only">{track.label}</h3>
         <div className="dawTrackContainer" style={{ height: mixTrackHeight + "px" }}>
-            <div className="dawTrackCtrl border-gray-300 border-b" style={{ left: xScroll + "px" }}>
+            <div className="dawTrackCtrl sticky left-0 bg-gray-50 border-gray-300 border-b">
                 <div className="mixTrackFiller text-gray-700 dark:text-gray-400">{track.label}</div>
             </div>
             <div className="daw-track">
@@ -724,9 +731,19 @@ const Cursor = ({ position }: { position: number }) => {
     return pendingPosition === null ? <div className="daw-cursor pointer-events-none" style={{ left: position + "px" }}></div> : null
 }
 
-const Playhead = ({ playPosition }: { playPosition: number }) => {
+// The playhead positions its own element from the play position store, so moving it re-renders nothing.
+const Playhead = () => {
     const xScale = useSelector(daw.selectXScale)
-    return <div className="daw-marker pointer-events-none" style={{ left: xScale(playPosition) + "px" }}></div>
+    const element = useRef<HTMLDivElement>(null)
+    // Layout effect: placed before the first paint and after zooming, without a frame at the old position.
+    useLayoutEffect(() => {
+        const place = (position: number) => {
+            if (element.current) element.current.style.left = xScale(position) + "px"
+        }
+        place(playPosition.get())
+        return playPosition.subscribe(place)
+    }, [xScale])
+    return <div ref={element} className="daw-marker pointer-events-none"></div>
 }
 
 const SchedPlayhead = () => {
@@ -764,7 +781,7 @@ const Measureline = ({ setCursorPosition }: { setCursorPosition: (pos: number) =
         } else if (e.key === "Enter" || e.key === " ") {
             e.preventDefault()
             player.setPosition(focusedMeasure)
-            _setPlayPosition?.(focusedMeasure)
+            playPosition.set(focusedMeasure)
             dispatch(daw.setPendingPosition(playing ? focusedMeasure : null))
             uiLogger.shortcut(e.key, "daw-measureline")
             reporter.keyboardShortcut(`daw-measureline: ${e.key}`)
@@ -936,8 +953,25 @@ const prepareWaveforms = (tracks: types.Track[], tempoMap: TempoMap) => {
 }
 
 let lastTab: string | null = null
-// TODO: Temporary hack:
-let _setPlayPosition: ((a: number) => void) | null = null
+
+// The play position, in measures. Not React state: during playback it changes every 60 ms, and as state on the root
+// DAW it re-rendered the whole tree (every track and clip) each time. Readers call get() when they need it (click
+// handlers); the playhead subscribes and moves its own element.
+const playPosition = (() => {
+    let position = 1
+    const listeners = new Set<(position: number) => void>()
+    return {
+        get: () => position,
+        set(value: number) {
+            position = value
+            for (const listener of listeners) listener(value)
+        },
+        subscribe(listener: (position: number) => void) {
+            listeners.add(listener)
+            return () => { listeners.delete(listener) }
+        },
+    }
+})()
 
 // Solo/mute state saved when Ctrl+I focus-isolates a clip's track, so it can be restored
 // when jumping back to the editor. null means no isolation is currently active.
@@ -1043,7 +1077,7 @@ export function setDAWData(result: types.DAWData) {
         dispatch(daw.setMetronome(false))
         dispatch(daw.setShowEffects(true))
         dispatch(daw.setPlaying(false))
-        _setPlayPosition!(1)
+        playPosition.set(1)
         dispatch(daw.shuffleTrackColors())
         dispatch(daw.setSoloMute({}))
         dispatch(daw.setBypass({}))
@@ -1086,8 +1120,6 @@ export const DAW = () => {
     const bypass = useSelector(daw.selectBypass)
     const soloMute = useSelector(daw.selectSoloMute)
     const muted = useSelector(daw.selectMuted)
-    const [playPosition, setPlayPosition] = useState(1)
-    _setPlayPosition = setPlayPosition
     const playing = useSelector(daw.selectPlaying)
 
     const embeddedScriptName = useSelector(appState.selectEmbeddedScriptName)
@@ -1108,7 +1140,6 @@ export const DAW = () => {
         dispatch(daw.setTrackHeight(Math.min(Math.max(25, trackHeight + steps * 10), 125)))
     }
 
-    const [xScroll, setXScroll] = useState(0)
     const el = useRef<HTMLDivElement>(null)
 
     const toggleBypass = (trackIndex: number, effectKey: string) => {
@@ -1144,7 +1175,7 @@ export const DAW = () => {
             x -= X_OFFSET
         }
         // allow clicking the track controls without affecting dragging
-        if (x < xScroll) {
+        if (x < (el.current?.scrollLeft ?? 0)) {
             return
         }
         // round to nearest measure
@@ -1189,12 +1220,13 @@ export const DAW = () => {
         dispatch(daw.setLoop(newLoop))
 
         if (newLoop.selection) {
-            if (!playing || !(playPosition >= loop.start && playPosition <= loop.end)) {
-                setPlayPosition(loop.start)
+            const position = playPosition.get()
+            if (!playing || !(position >= loop.start && position <= loop.end)) {
+                playPosition.set(loop.start)
                 dispatch(daw.setPendingPosition(playing ? loop.start : null))
             }
         } else {
-            setPlayPosition(measure)
+            playPosition.set(measure)
             dispatch(daw.setPendingPosition(playing ? measure : null))
             player.setPosition(measure)
         }
@@ -1328,7 +1360,7 @@ export const DAW = () => {
     // (e.g. *first* the cursor moves, *then* the scroll catches up - looks flickery.)
     const updatePlayPositionAndScroll = () => {
         const position = player.getPosition()
-        setPlayPosition(position)
+        playPosition.set(position)
         updatePlayArrows(position)
 
         if (!(el.current && xScrollEl.current)) return
@@ -1350,6 +1382,13 @@ export const DAW = () => {
             const fracX = (xScale(position) - (el.current.clientWidth - 115) / 2) / (el.current.scrollWidth - el.current.clientWidth)
             xScrollEl.current.scrollLeft = fracX * (xScrollEl.current.scrollWidth - xScrollEl.current.clientWidth)
         }
+
+        // Sync the container now rather than in the scrollbar's onScroll (dispatched later), so the scroll lands in the
+        // same frame as the playhead. The tick no longer re-renders the DAW, so the sync effect below doesn't run.
+        const scrollable = xScrollEl.current.scrollWidth - xScrollEl.current.clientWidth
+        if (scrollable > 0) {
+            el.current.scrollLeft = xScrollEl.current.scrollLeft / scrollable * (el.current.scrollWidth - el.current.clientWidth)
+        }
     }
 
     // HACK: Prevent xScroll and yScroll from getting desync'd after some updates.
@@ -1363,7 +1402,6 @@ export const DAW = () => {
         if (xScrollEl.current) {
             const fracX = xScrollEl.current.scrollLeft / (xScrollEl.current.scrollWidth - xScrollEl.current.clientWidth)
             el.current.scrollLeft = fracX * (el.current.scrollWidth - el.current.clientWidth)
-            setXScroll(el.current.scrollLeft)
         }
     })
 
@@ -1381,7 +1419,7 @@ export const DAW = () => {
         <div id="daw-live-region" aria-live="polite" aria-atomic="true" className="sr-only"></div>
         {hideEditor &&
         <div style={{ display: "block" }} className="embedded-script-info"> Script {embeddedScriptName} by {embeddedScriptUsername}</div>}
-        <Header playPosition={playPosition} setPlayPosition={setPlayPosition}></Header>
+        <Header></Header>
 
         {!hideDAW &&
         <div id="zoom-container" className="grow relative w-full h-full flex flex-col overflow-x-auto overflow-y-hidden z-0">
@@ -1407,7 +1445,7 @@ export const DAW = () => {
                                 if (track.visible) {
                                     if (index === 0) {
                                         return <MixTrack key={index} color={trackColors[index % trackColors.length]} track={track}
-                                            bypass={bypass[index] ?? []} toggleBypass={key => toggleBypass(index, key)} xScroll={xScroll} />
+                                            bypass={bypass[index] ?? []} toggleBypass={key => toggleBypass(index, key)} />
                                     } else if (index < tracks.length) {
                                         return <Track key={index} color={trackColors[index % trackColors.length]} track={track}
                                             mute={muted.includes(index)} soloMute={soloMute[index]} toggleSoloMute={kind => toggleSoloMute(index, kind)}
@@ -1419,7 +1457,7 @@ export const DAW = () => {
                         </div>
 
                         <div className="absolute left-0 h-full" style={{ top: 0 }}>
-                            <Playhead playPosition={playPosition} />
+                            <Playhead />
                             <SchedPlayhead />
                             {/* TODO - Update cursor label on hover */}
                             <Cursor position={cursorPosition} />
@@ -1459,7 +1497,6 @@ export const DAW = () => {
                         const target = e.target as Element
                         const fracX = target.scrollLeft / (target.scrollWidth - target.clientWidth)
                         el.current.scrollLeft = fracX * (el.current.scrollWidth - el.current.clientWidth)
-                        setXScroll(el.current.scrollLeft)
                     }}>
                     <div style={{ width: `max(${xScale(playLength + 1)}px, 100.5%)`, height: "1px" }}></div>
                 </div>
