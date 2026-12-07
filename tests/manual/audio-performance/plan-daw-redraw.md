@@ -176,6 +176,9 @@ order this section first suggested. Re-rendering `Clip` is the largest JavaScrip
    and loop dragging out of the root `DAW` (section 2), and wrap `Track`/`Clip` in `React.memo` with stable props.
    This removes nearly all the cost of playing (66% busy on the heavy song), hovering (46%), scrolling (45%) and
    loop dragging (50%). Medium effort.
+   **Play position and horizontal scroll done** on `audio-perf-daw-playhead-ref`: playback re-renders nothing (192
+   clips at 10x CPU throttling: 16 → 58 fps), and the DAW's share of audio dropouts near the threshold is mostly gone
+   (`playhead-ref.md`). Hover, loop drag and `React.memo` remain.
 3. **Narrow `Clip`'s subscriptions** (section 4). Lift the cursor line and `scriptMatchesDAW` to `Track`, and read
    `tracks`, `soloMute` and `metronome` inside the handlers. Fixes freezes on cursor moves, solo/mute and
    metronome (0.2-0.4 s on the heavy song, 1-2 s on `visual_load.py`). Small.

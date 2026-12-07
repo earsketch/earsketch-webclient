@@ -92,8 +92,71 @@ The 2 GB laptop is approximated by 10x CPU throttling. 12 measures either way; `
 
 ## The change
 
-(In progress.)
+Four commits in `src/daw/DAW.tsx`:
+
+1. **The play position is a small module-level store, not React state** (`2a31ca6e`). `playPosition.get/set/subscribe`
+   replaces `useState` on the root `DAW` and the `_setPlayPosition` hack. The 60 ms tick, seek (click and measure
+   line), reset, loop selection, the end-of-playback callback and `setDAWData` write to it; `Header.play` and
+   `onMouseUp` read it when they run; `Playhead` subscribes in a layout effect and sets its own `style.left`.
+   - Side effect: pressing Play with the playhead at the end now restarts from measure 1 (or the loop start). On a
+     fresh page with the loop off, the old code reset the state but played from the stale captured position, which
+     played nothing (checked in the browser on both builds).
+2. **Horizontal scroll is out of React state** (`05073a46`). With autoscroll on (the default), each tick scrolls
+   once the playhead passes the middle of the view, and the scrollbar's `onScroll` called `setXScroll`, which
+   re-rendered the whole tree again on every tick. `xScroll` fed only the mix track label's `left` (a no-op: that
+   element was `position: static`, so it scrolled away regardless) and `onMouseDown`'s track-controls check, which
+   now reads `el.scrollLeft`. The tick also sets the container's `scrollLeft` directly, since the scroll-sync effect
+   no longer runs every tick.
+3. **The mix track label is pinned while scrolling** (`6a850316`): `sticky left-0`, like the other track labels.
+   It's a small visible fix for what the `left: xScroll` offset meant to do; drop it if unwanted.
+
+After this, playback re-renders nothing: the tick moves one element, updates the editor's play arrows, and scrolls.
+
+Not done yet from priority 2: `cursorPosition` (hover), the loop drag's local state, and `React.memo` on
+`Track`/`Clip`. Hover and loop drag still re-render the tree.
 
 ## Results
 
-(Pending.)
+Measurement builds of `audio-perf-daw-measure` (baseline) and this branch, served on :8894, same account and
+browser. Raw results: `bench/playhead-ref-2026-12-07/`.
+
+### Behavior
+
+`scripts/playhead-behavior.js` (17 checks, `makebeat_density.py` with `MEASURES=32 HITS=1`): reset, play, pause,
+click-to-seek paused and playing (with the pending marker), measure-line keyboard seek, loop drag, clearing the
+loop, Play at the end, zoom while playing, autoscroll and scroll sync. All pass on both builds. The mix label is
+pinned (`position: sticky`, stays at the container's left edge after scrolling 498 px). `npm test`: 80 pass.
+
+### Playhead stutter (the 2 GB laptop case, approximated with CPU throttling)
+
+| 192 clips | Baseline | Branch |
+|---|---|---|
+| 1x | 60 fps, playhead 16.6 moves/s | 60 fps, 16.6/s |
+| 6x | 29 fps, 15.8/s, frame gap p95 54 ms | **60 fps, 16.8/s**, p95 20 ms |
+| 10x | 16 fps, 8.8/s, playhead gap p95 124 ms, 3.1 s of long tasks in 5 s | **58 fps, 16.2/s**, p95 70 ms, no long tasks |
+
+At 10x the branch now matches the 12-clip control (60 fps, 16.6/s). With 9,600 clips playing at full speed, the
+page stays at 60 fps with the playhead moving every tick (baseline: 6 fps, 3 moves/s, ~4 s of long tasks in 5 s).
+
+The playhead still moves only ~16.6 times a second (60 ms `setInterval`). Moving it every animation frame would
+look smoother and is cheap now that a move re-renders nothing; not done here.
+
+### Audio dropouts
+
+The machine was busy during these runs (load average 5.8-8.7; a security agent at ~90% CPU and a VM running), so
+the absolute thresholds are lower than in the confirmation runs above and vary from run to run.
+
+| Clips | Build | Normal | Main thread spun |
+|---|---|---|---|
+| 8,000 | Baseline | 109%, 90%, 110%, 112% | 51%, 63% |
+| 8,000 | Branch | 14%, 40%, 59%, 0% (mean ~28%) | 21%, 2% |
+| 9,600 | Baseline | 114%, 94%, 96% | 113%, 112%, 111% |
+| 9,600 | Branch | 99%, 99%, 99% | 100%, 99%, 99% |
+
+(Over 100%: the underrun counter covers slightly more than the nominal 5 s window.)
+
+- **Near the threshold, the branch drops out about as much as the baseline did with its main thread frozen**: the
+  DAW's share of the dropouts is mostly gone (8,000 clips: ~105% → ~28%).
+- **Above it, nothing changes**: at 9,600 clips on this loaded machine both builds are silent even with the main
+  thread frozen. That's the audio-thread base load from scheduling every clip at Play; the fix is lookahead
+  scheduling or pre-mixing (experiment 12).
