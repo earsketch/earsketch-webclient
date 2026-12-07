@@ -741,3 +741,8 @@ and ~12,800 clips (MacBook Pro). New probe `scripts/playback-probe.js`.
   near the threshold the DAW's main-thread work makes dropouts much worse.
 - Stutter: at 10x CPU throttling, 192 clips play at 27 fps and the playhead misses ticks; 12 clips over the same
   12 measures play at 59 fps. `Clip` is 34% of JavaScript; the cause is the 60 ms re-render of the whole DAW.
+- Fix (same branch, `audio-perf-daw-playhead-ref`): play position and horizontal scroll out of React state. Playback
+  re-renders nothing: 192 clips at 10x throttling 16 → 58 fps (matches the 12-clip control); 9,600 clips at full
+  speed 6 → 60 fps. At 8,000 clips on a loaded machine, underruns ~105% → ~28%, close to the baseline with its main
+  thread frozen; at 9,600 both builds are silent (audio-thread base load, needs lookahead). 17 behavior checks pass on
+  both builds.

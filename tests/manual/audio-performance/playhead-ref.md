@@ -92,7 +92,7 @@ The 2 GB laptop is approximated by 10x CPU throttling. 12 measures either way; `
 
 ## The change
 
-Four commits in `src/daw/DAW.tsx`:
+Three commits in `src/daw/DAW.tsx`:
 
 1. **The play position is a small module-level store, not React state** (`2a31ca6e`). `playPosition.get/set/subscribe`
    replaces `useState` on the root `DAW` and the `_setPlayPosition` hack. The 60 ms tick, seek (click and measure
