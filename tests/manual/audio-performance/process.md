@@ -729,3 +729,15 @@ Chrome trace and a CPU profile each. Songs: `typical_song.py` (237 clips), `heav
   events in 3 s.
 - Prototype `7935f0cc` (no canvas under 8 px): visual_load idle 100% → 22% busy, run 10.8 → 6.9 s, toggles
   27-37% faster; typical and heavy unchanged.
+
+## 2026-12-07: Experiment 15, the user's makeBeat thresholds; playhead out of React state
+
+Details in `playhead-ref.md`. With the aria memo and 8 px threshold deployed, a one-track `makeBeat` of 16ths
+(`scripts/makebeat_density.py`) still stutters at 192 clips on a 2 GB laptop and drops audio at 1,024 (2 GB laptop)
+and ~12,800 clips (MacBook Pro). New probe `scripts/playback-probe.js`.
+
+- Audio: on the Mac, dropouts start at ~6,400-9,600 clips. With the main thread spun (`blockMain`), 9,600 clips
+  still drop 11-30% (audio-thread base load from clips scheduled at Play), but with the DAW running it's 92-98%:
+  near the threshold the DAW's main-thread work makes dropouts much worse.
+- Stutter: at 10x CPU throttling, 192 clips play at 27 fps and the playhead misses ticks; 12 clips over the same
+  12 measures play at 59 fps. `Clip` is 34% of JavaScript; the cause is the 60 ms re-render of the whole DAW.
