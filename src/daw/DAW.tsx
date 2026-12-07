@@ -655,8 +655,8 @@ const Automation = ({ effect, parameter, color, envelope, bypass, mute, showName
     </div>
 }
 
-const MixTrack = ({ color, bypass, toggleBypass, track, xScroll }: {
-    color: daw.Color, bypass: string[], toggleBypass: (a: string) => void, track: types.Track, xScroll: number
+const MixTrack = ({ color, bypass, toggleBypass, track }: {
+    color: daw.Color, bypass: string[], toggleBypass: (a: string) => void, track: types.Track
 }) => {
     const playLength = useSelector(daw.selectPlayLength)
     const xScale = useSelector(daw.selectXScale)
@@ -673,7 +673,7 @@ const MixTrack = ({ color, bypass, toggleBypass, track, xScroll }: {
     return <div style={{ width: X_OFFSET + xScale(playLength) + "px" }}>
         <h3 className="sr-only">{track.label}</h3>
         <div className="dawTrackContainer" style={{ height: mixTrackHeight + "px" }}>
-            <div className="dawTrackCtrl border-gray-300 border-b" style={{ left: xScroll + "px" }}>
+            <div className="dawTrackCtrl border-gray-300 border-b">
                 <div className="mixTrackFiller text-gray-700 dark:text-gray-400">{track.label}</div>
             </div>
             <div className="daw-track">
@@ -1140,7 +1140,6 @@ export const DAW = () => {
         dispatch(daw.setTrackHeight(Math.min(Math.max(25, trackHeight + steps * 10), 125)))
     }
 
-    const [xScroll, setXScroll] = useState(0)
     const el = useRef<HTMLDivElement>(null)
 
     const toggleBypass = (trackIndex: number, effectKey: string) => {
@@ -1176,7 +1175,7 @@ export const DAW = () => {
             x -= X_OFFSET
         }
         // allow clicking the track controls without affecting dragging
-        if (x < xScroll) {
+        if (x < (el.current?.scrollLeft ?? 0)) {
             return
         }
         // round to nearest measure
@@ -1383,6 +1382,13 @@ export const DAW = () => {
             const fracX = (xScale(position) - (el.current.clientWidth - 115) / 2) / (el.current.scrollWidth - el.current.clientWidth)
             xScrollEl.current.scrollLeft = fracX * (xScrollEl.current.scrollWidth - xScrollEl.current.clientWidth)
         }
+
+        // Sync the container now rather than in the scrollbar's onScroll (dispatched later), so the scroll lands in the
+        // same frame as the playhead. The tick no longer re-renders the DAW, so the sync effect below doesn't run.
+        const scrollable = xScrollEl.current.scrollWidth - xScrollEl.current.clientWidth
+        if (scrollable > 0) {
+            el.current.scrollLeft = xScrollEl.current.scrollLeft / scrollable * (el.current.scrollWidth - el.current.clientWidth)
+        }
     }
 
     // HACK: Prevent xScroll and yScroll from getting desync'd after some updates.
@@ -1396,7 +1402,6 @@ export const DAW = () => {
         if (xScrollEl.current) {
             const fracX = xScrollEl.current.scrollLeft / (xScrollEl.current.scrollWidth - xScrollEl.current.clientWidth)
             el.current.scrollLeft = fracX * (el.current.scrollWidth - el.current.clientWidth)
-            setXScroll(el.current.scrollLeft)
         }
     })
 
@@ -1440,7 +1445,7 @@ export const DAW = () => {
                                 if (track.visible) {
                                     if (index === 0) {
                                         return <MixTrack key={index} color={trackColors[index % trackColors.length]} track={track}
-                                            bypass={bypass[index] ?? []} toggleBypass={key => toggleBypass(index, key)} xScroll={xScroll} />
+                                            bypass={bypass[index] ?? []} toggleBypass={key => toggleBypass(index, key)} />
                                     } else if (index < tracks.length) {
                                         return <Track key={index} color={trackColors[index % trackColors.length]} track={track}
                                             mute={muted.includes(index)} soloMute={soloMute[index]} toggleSoloMute={kind => toggleSoloMute(index, kind)}
@@ -1492,7 +1497,6 @@ export const DAW = () => {
                         const target = e.target as Element
                         const fracX = target.scrollLeft / (target.scrollWidth - target.clientWidth)
                         el.current.scrollLeft = fracX * (el.current.scrollWidth - el.current.clientWidth)
-                        setXScroll(el.current.scrollLeft)
                     }}>
                     <div style={{ width: `max(${xScale(playLength + 1)}px, 100.5%)`, height: "1px" }}></div>
                 </div>
