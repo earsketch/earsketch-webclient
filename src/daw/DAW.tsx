@@ -673,7 +673,7 @@ const MixTrack = ({ color, bypass, toggleBypass, track }: {
     return <div style={{ width: X_OFFSET + xScale(playLength) + "px" }}>
         <h3 className="sr-only">{track.label}</h3>
         <div className="dawTrackContainer" style={{ height: mixTrackHeight + "px" }}>
-            <div className="dawTrackCtrl border-gray-300 border-b">
+            <div className="dawTrackCtrl sticky left-0 bg-gray-50 border-gray-300 border-b">
                 <div className="mixTrackFiller text-gray-700 dark:text-gray-400">{track.label}</div>
             </div>
             <div className="daw-track">
