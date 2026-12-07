@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react"
+import React, { useEffect, useLayoutEffect, useState, useRef } from "react"
 import { useSelector, useDispatch } from "react-redux"
 import { useTranslation } from "react-i18next"
 import i18n from "i18next"
@@ -47,7 +47,7 @@ function onCtrlI(e: React.KeyboardEvent, action: () => void) {
     }
 }
 
-const Header = ({ playPosition, setPlayPosition }: { playPosition: number, setPlayPosition: (a: number) => void }) => {
+const Header = () => {
     const dispatch = useDispatch()
     const hideDAW = useSelector(appState.selectHideDAW)
     const playLength = useSelector(daw.selectPlayLength)
@@ -71,7 +71,7 @@ const Header = ({ playPosition, setPlayPosition }: { playPosition: number, setPl
 
     const playbackEndedCallback = () => {
         dispatch(daw.setPlaying(false))
-        setPlayPosition(1)
+        playPosition.set(1)
     }
 
     const play = (range?: { start: number, end: number }) => {
@@ -90,13 +90,13 @@ const Header = ({ playPosition, setPlayPosition }: { playPosition: number, setPl
 
         if (range) {
             player.startPreview()
-        } else if (playPosition >= playLength) {
-            setPlayPosition(loop.selection ? loop.start : 1)
+        } else if (playPosition.get() >= playLength) {
+            playPosition.set(loop.selection ? loop.start : 1)
         }
 
         player.callbacks.onStartedCallback = playbackStartedCallback
         player.callbacks.onFinishedCallback = playbackEndedCallback
-        player.play(range?.start ?? playPosition, 0, range?.end ?? 0)
+        player.play(range?.start ?? playPosition.get(), 0, range?.end ?? 0)
         uiLogger.event("play", "daw", { preview: !!range })
 
         // player does not preserve volume state between plays
@@ -149,7 +149,7 @@ const Header = ({ playPosition, setPlayPosition }: { playPosition: number, setPl
         if (playing) {
             dispatch(daw.setPendingPosition(pos))
         } else {
-            setPlayPosition(pos)
+            playPosition.set(pos)
         }
     }
 
@@ -731,9 +731,19 @@ const Cursor = ({ position }: { position: number }) => {
     return pendingPosition === null ? <div className="daw-cursor pointer-events-none" style={{ left: position + "px" }}></div> : null
 }
 
-const Playhead = ({ playPosition }: { playPosition: number }) => {
+// The playhead positions its own element from the play position store, so moving it re-renders nothing.
+const Playhead = () => {
     const xScale = useSelector(daw.selectXScale)
-    return <div className="daw-marker pointer-events-none" style={{ left: xScale(playPosition) + "px" }}></div>
+    const element = useRef<HTMLDivElement>(null)
+    // Layout effect: placed before the first paint and after zooming, without a frame at the old position.
+    useLayoutEffect(() => {
+        const place = (position: number) => {
+            if (element.current) element.current.style.left = xScale(position) + "px"
+        }
+        place(playPosition.get())
+        return playPosition.subscribe(place)
+    }, [xScale])
+    return <div ref={element} className="daw-marker pointer-events-none"></div>
 }
 
 const SchedPlayhead = () => {
@@ -771,7 +781,7 @@ const Measureline = ({ setCursorPosition }: { setCursorPosition: (pos: number) =
         } else if (e.key === "Enter" || e.key === " ") {
             e.preventDefault()
             player.setPosition(focusedMeasure)
-            _setPlayPosition?.(focusedMeasure)
+            playPosition.set(focusedMeasure)
             dispatch(daw.setPendingPosition(playing ? focusedMeasure : null))
             uiLogger.shortcut(e.key, "daw-measureline")
             reporter.keyboardShortcut(`daw-measureline: ${e.key}`)
@@ -943,8 +953,25 @@ const prepareWaveforms = (tracks: types.Track[], tempoMap: TempoMap) => {
 }
 
 let lastTab: string | null = null
-// TODO: Temporary hack:
-let _setPlayPosition: ((a: number) => void) | null = null
+
+// The play position, in measures. Not React state: during playback it changes every 60 ms, and as state on the root
+// DAW it re-rendered the whole tree (every track and clip) each time. Readers call get() when they need it (click
+// handlers); the playhead subscribes and moves its own element.
+const playPosition = (() => {
+    let position = 1
+    const listeners = new Set<(position: number) => void>()
+    return {
+        get: () => position,
+        set(value: number) {
+            position = value
+            for (const listener of listeners) listener(value)
+        },
+        subscribe(listener: (position: number) => void) {
+            listeners.add(listener)
+            return () => { listeners.delete(listener) }
+        },
+    }
+})()
 
 // Solo/mute state saved when Ctrl+I focus-isolates a clip's track, so it can be restored
 // when jumping back to the editor. null means no isolation is currently active.
@@ -1050,7 +1077,7 @@ export function setDAWData(result: types.DAWData) {
         dispatch(daw.setMetronome(false))
         dispatch(daw.setShowEffects(true))
         dispatch(daw.setPlaying(false))
-        _setPlayPosition!(1)
+        playPosition.set(1)
         dispatch(daw.shuffleTrackColors())
         dispatch(daw.setSoloMute({}))
         dispatch(daw.setBypass({}))
@@ -1093,8 +1120,6 @@ export const DAW = () => {
     const bypass = useSelector(daw.selectBypass)
     const soloMute = useSelector(daw.selectSoloMute)
     const muted = useSelector(daw.selectMuted)
-    const [playPosition, setPlayPosition] = useState(1)
-    _setPlayPosition = setPlayPosition
     const playing = useSelector(daw.selectPlaying)
 
     const embeddedScriptName = useSelector(appState.selectEmbeddedScriptName)
@@ -1196,12 +1221,13 @@ export const DAW = () => {
         dispatch(daw.setLoop(newLoop))
 
         if (newLoop.selection) {
-            if (!playing || !(playPosition >= loop.start && playPosition <= loop.end)) {
-                setPlayPosition(loop.start)
+            const position = playPosition.get()
+            if (!playing || !(position >= loop.start && position <= loop.end)) {
+                playPosition.set(loop.start)
                 dispatch(daw.setPendingPosition(playing ? loop.start : null))
             }
         } else {
-            setPlayPosition(measure)
+            playPosition.set(measure)
             dispatch(daw.setPendingPosition(playing ? measure : null))
             player.setPosition(measure)
         }
@@ -1335,7 +1361,7 @@ export const DAW = () => {
     // (e.g. *first* the cursor moves, *then* the scroll catches up - looks flickery.)
     const updatePlayPositionAndScroll = () => {
         const position = player.getPosition()
-        setPlayPosition(position)
+        playPosition.set(position)
         updatePlayArrows(position)
 
         if (!(el.current && xScrollEl.current)) return
@@ -1388,7 +1414,7 @@ export const DAW = () => {
         <div id="daw-live-region" aria-live="polite" aria-atomic="true" className="sr-only"></div>
         {hideEditor &&
         <div style={{ display: "block" }} className="embedded-script-info"> Script {embeddedScriptName} by {embeddedScriptUsername}</div>}
-        <Header playPosition={playPosition} setPlayPosition={setPlayPosition}></Header>
+        <Header></Header>
 
         {!hideDAW &&
         <div id="zoom-container" className="grow relative w-full h-full flex flex-col overflow-x-auto overflow-y-hidden z-0">
@@ -1426,7 +1452,7 @@ export const DAW = () => {
                         </div>
 
                         <div className="absolute left-0 h-full" style={{ top: 0 }}>
-                            <Playhead playPosition={playPosition} />
+                            <Playhead />
                             <SchedPlayhead />
                             {/* TODO - Update cursor label on hover */}
                             <Cursor position={cursorPosition} />
