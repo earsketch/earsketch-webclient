@@ -4,6 +4,9 @@
     "**/tests/playwright/fixtures/**",
     "**/tests/playwright/e2e/**",
     "**/tests/vitest/fixtures/**",
+    "**/tests/vitest/scripts/*.results.js",
+    "**/lib/**",
+    "**/fonts/**",
     "**/node_modules/**"
   ]
 }
