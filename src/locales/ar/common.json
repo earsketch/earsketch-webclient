@@ -1143,6 +1143,15 @@
     "setEffect2": {
       "description": "تطبق هذه الدالة تأثيرًا على رقم مسار محدد. على عكس الإصدار الآخر من setEffect () ، هناك وسيطات إضافية لتعيين مغلف يغير قيمة عامل التأثير بمرور الوقت. للحصول على معلومات مفصلة عن جميع التأثيرات المتاحة للاستخدام مع setEffect () ، يرجى الاطلاع على المنهج: <a href = '#' onclick = 'event.preventDefault ()؛ loadCurriculumChapter (\"/ en / v1 / every-effect-Illustr-in-details.html\") '> شرح كل تأثير بالتفصيل </a>",
       "parameters": {
+        "track": {
+          "description": "مسار لوضع النمط على (أو MIX_TRACK لتطبيقه على جميع المسارات)"
+        },
+        "type": {
+          "description": "Options: BANDPASS, CHORUS, COMPRESSOR, DELAY, DISTORTION, EQ3BAND, FILTER, FLANGER, PAN, PHASER, PITCHSHIFT, REVERB, RINGMOD, TREMOLO, VOLUME, or WAH"
+        },
+        "parameter": {
+          "description": "Constant indicating which parameter of the effectType to create the envelope for. (See <a href='#' onclick='event.preventDefault(); loadCurriculumChapter(\"/en/v1/every-effect-explained-in-detail.html\")'>Every Effect Explained in Detail</a> in the curriculum sidebar for a complete list of effect parameters.)"
+        },
         "startValue": {
           "description": "قيمة عامل التأثير في بداية تأثير المغلف"
         },
