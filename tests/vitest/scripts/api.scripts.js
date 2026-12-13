@@ -80,26 +80,26 @@ export const API_SCRIPTS = {
     "importImage1.py": "from earsketch import * \n" +
         "init() \n" +
         "setTempo(120) \n" +
-        'pixelData = importImage("https://upload.wikimedia.org/wikipedia/commons/3/34/Human_Ear_(sketch).jpg", 10, 10);\n' +
-        "print pixelData;\n" +
+        'pixelData = importImage("http://example.com/test.png", 2, 3)\n' +
+        "print pixelData\n" +
         "finish() \n",
 
     "importImage1.js": "init();\n" +
         "setTempo(120);\n" +
-        'var pixelData = importImage("https://upload.wikimedia.org/wikipedia/commons/3/34/Human_Ear_(sketch).jpg", 10, 10);\n' +
+        'var pixelData = importImage("http://example.com/test.png", 2, 3);\n' +
         "println(pixelData);\n" +
         "finish();\n",
 
     "importImage2.py": "from earsketch import * \n" +
         "init() \n" +
         "setTempo(120) \n" +
-        'pixelData = importImage("https://upload.wikimedia.org/wikipedia/commons/3/34/Human_Ear_(sketch).jpg", 10, 10, True)\n' +
-        "print pixelData;\n" +
+        'pixelData = importImage("http://example.com/test.png", 2, 3, True)\n' +
+        "print pixelData\n" +
         "finish() \n",
 
     "importImage2.js": "init();\n" +
         "setTempo(120);\n" +
-        'var pixelData = importImage("https://upload.wikimedia.org/wikipedia/commons/3/34/Human_Ear_(sketch).jpg", 10, 10, true);\n' +
+        'var pixelData = importImage("http://example.com/test.png", 2, 3, true);\n' +
         "println(pixelData);\n" +
         "finish();\n",
 
@@ -115,6 +115,37 @@ export const API_SCRIPTS = {
         'var fileData = importFile("http://example.com/test.txt")\n' +
         "println(fileData);\n" +
         "finish();\n",
+
+    "importFileDataset.py": "from earsketch import * \n" +
+        "dna = importFile(FILE_HUMAN_DNA)\n" +
+        "print(dna[:12])\n",
+
+    "importFileDataset.js": "var dna = importFile(FILE_HUMAN_DNA);\n" +
+        "println(dna.substring(0, 12));\n",
+
+    "importImageDataset.py": "from earsketch import * \n" +
+        "pixelData = importImage(IMAGE_STARRY_NIGHT, 4, 3)\n" +
+        "print(len(pixelData))\n" +
+        "print(len(pixelData[0]))\n",
+
+    "importImageDataset.js": "var pixelData = importImage(IMAGE_STARRY_NIGHT, 4, 3);\n" +
+        "println(pixelData.length);\n" +
+        "println(pixelData[0].length);\n",
+
+    "importFileUnknownDataset.py": "from earsketch import * \n" +
+        'importFile("FILE_NOT_A_DATASET")\n',
+
+    "importFileUnknownDataset.js": 'importFile("FILE_NOT_A_DATASET");\n',
+
+    "importFileImageDataset.py": "from earsketch import * \n" +
+        "importFile(IMAGE_MANDELBROT)\n",
+
+    "importFileImageDataset.js": "importFile(IMAGE_MANDELBROT);\n",
+
+    "importImageFileDataset.py": "from earsketch import * \n" +
+        "importImage(FILE_POEM, 2, 2)\n",
+
+    "importImageFileDataset.js": "importImage(FILE_POEM, 2, 2);\n",
 
     "insertMedia1.py": "from earsketch import * \n" +
         "init() \n" +

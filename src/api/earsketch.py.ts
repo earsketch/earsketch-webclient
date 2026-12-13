@@ -4,6 +4,7 @@ import Sk from "skulpt"
 
 import * as passthrough from "./passthrough"
 import { APIConfig, API_FUNCTIONS, ANALYSIS_NAMES, EFFECT_NAMES } from "./api"
+import { DATASET_NAMES } from "./datasets"
 import { DAWData } from "common"
 import { fromEntries } from "../esutils"
 
@@ -55,7 +56,7 @@ function builtinRead(x: string) {
 Sk.builtins.raw_input = earsketch.readInput // #1087
 Sk.builtins.input = earsketch.readInput
 // For legacy reasons, these constants are added directly to the globals rather to the earsketch module.
-for (const constant of EFFECT_NAMES.concat(ANALYSIS_NAMES)) {
+for (const constant of EFFECT_NAMES.concat(ANALYSIS_NAMES, DATASET_NAMES)) {
     Sk.builtins[constant] = Sk.ffi.remapToPy(constant)
 }
 // Then, configure Skulpt options.
@@ -83,6 +84,9 @@ function mapJSErrors(func: Function) {
             throw new Sk.builtin.TypeError(e.message)
         } else if (e.name === "ValueError") {
             throw new Sk.builtin.ValueError(e.message)
+        } else if (e.name === "Error") {
+            // A plain Error is Python's RuntimeError; don't repeat "Error:" in the message.
+            throw new Sk.builtin.RuntimeError(e.message)
         } else {
             throw new Sk.builtin.RuntimeError(e.toString())
         }

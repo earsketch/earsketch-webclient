@@ -19,18 +19,10 @@ import * as renderer from "../audio/renderer"
 import esconsole from "../esconsole"
 import * as ESUtils from "../esutils"
 import * as userConsole from "../ide/console"
-import * as request from "../request"
+import { stringifyFile, stringifyImage } from "./stringify"
+import { DATASET_NAMES, FILE_DATASETS, FILE_DATASET_NAMES, IMAGE_DATASETS, IMAGE_DATASET_NAMES, looksLikeDatasetName } from "./datasets"
 
 class ValueError extends Error {
-    constructor(message: string | undefined) {
-        super(message)
-        this.name = this.constructor.name
-    }
-}
-
-// NOTE: Previously we were the native InternalError, which is not standard:
-// see https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/InternalError
-class InternalError extends Error {
     constructor(message: string | undefined) {
         super(message)
         this.name = this.constructor.name
@@ -532,21 +524,37 @@ export function gauss(_result: DAWData, mean: number, stddev: number) {
     return Math.randomGaussian(mean, stddev)
 }
 
+// Resolve the first argument of importFile/importImage: either a built-in dataset constant or a (legacy) URL.
+function resolveDataset<T>(funcName: string, kind: "file" | "image", datasets: { readonly [name: string]: T }, dataset: string): { source: T | string, isURL: boolean } {
+    if (Object.prototype.hasOwnProperty.call(datasets, dataset)) {
+        return { source: datasets[dataset], isURL: false }
+    }
+    if (looksLikeDatasetName(dataset)) {
+        const otherFunc = funcName === "importFile" ? "importImage" : "importFile"
+        if (DATASET_NAMES.includes(dataset)) {
+            throw new ValueError(`${dataset} is not ${kind === "file" ? "a file" : "an image"} dataset. Use ${otherFunc}() instead.`)
+        }
+        const names = kind === "file" ? FILE_DATASET_NAMES : IMAGE_DATASET_NAMES
+        throw new ValueError(`Unknown ${kind} dataset ${dataset}. Available ${kind} datasets: ${names.join(", ")}`)
+    }
+    // Legacy: treat the argument as a URL, fetched directly by the browser.
+    return { source: dataset, isURL: true }
+}
+
 // Import an image as number data.
-export function importImage(_result: DAWData, url: string, nrows: number, ncols: number, includeRGB: undefined | boolean) {
+export function importImage(_result: DAWData, image: string, nRows: number, nCols: number, includeRGB: undefined | boolean) {
     const args = [...arguments].slice(1)
     esconsole("Calling importImage with parameters" + args.join(", "), ["debug", "PT"])
 
     checkArgCount("importImage", args, 3, 4)
 
-    checkType("url", "string", url)
-    checkType("nrows", "number", nrows)
-    checkType("ncols", "number", ncols)
+    checkType("image", "string", image)
+    checkType("nRows", "int", nRows)
+    checkType("nCols", "int", nCols)
+    checkRange("nRows", nRows, { min: 1 })
+    checkRange("nCols", nCols, { min: 1 })
 
-    if (!url.startsWith("http")) {
-        userConsole.warn("Image url does not start with http, prepending string to url")
-        url = url + "http://"
-    }
+    const { source, isURL } = resolveDataset("importImage", "image", IMAGE_DATASETS, image)
 
     if (includeRGB !== undefined) {
         checkType("color", "boolean", includeRGB)
@@ -554,38 +562,30 @@ export function importImage(_result: DAWData, url: string, nrows: number, ncols:
         includeRGB = false
     }
 
-    // make the HTTP request
-    return request.post("/thirdparty/stringifyimage", {
-        image_url: url,
-        width: "" + nrows,
-        height: "" + ncols,
-        color: "" + !!includeRGB,
-    }).then(response => {
-        esconsole("Image data received: " + response, "PT")
+    // NOTE: For compatibility with the old server endpoint, nRows is passed as the width and nCols as the height.
+    return stringifyImage(source, nRows, nCols, includeRGB).then(response => {
+        esconsole("Image data received: " + JSON.stringify(response), "PT")
         return response
-    }).catch(() => {
-        throw new InternalError("We could not load the image.")
+    }).catch(err => {
+        throw new Error(isURL ? `Could not load the image. ${err.message}` : `Could not load the image dataset ${image}. ${err.message}`)
     })
 }
 
-export function importFile(_result: DAWData, url: string) {
+// Import a text file (a built-in dataset or a file on the web) as a string.
+export function importFile(_result: DAWData, file: string) {
     const args = [...arguments].slice(1)
     esconsole("Calling importFile with parameters" + args.join(", "), ["debug", "PT"])
 
     checkArgCount("importFile", args, 1, 1)
-    checkType("url", "string", url)
+    checkType("file", "string", file)
 
-    if (url.substring(0, 4) !== "http") {
-        userConsole.warn("File url does not start with http:// - prepending string to url")
-        url = "http://" + url
-    }
+    const { source, isURL } = resolveDataset("importFile", "file", FILE_DATASETS, file)
 
-    // make the HTTP request
-    return request.post("/thirdparty/stringifyfile", { file_url: url }).then(response => {
+    return stringifyFile(source).then(response => {
         esconsole("File data received: " + response, "PT")
         return response
-    }).catch(() => {
-        throw new InternalError("We could not load the file.")
+    }).catch(err => {
+        throw new Error(isURL ? `Could not load the file. ${err.message}` : `Could not load the file dataset ${file}. ${err.message}`)
     })
 }
 
@@ -968,7 +968,12 @@ const checkType = (name: string, expectedType: string, arg: any) => {
 
 const checkRange = (name: string, arg: number, { min, max }: { min?: number, max?: number }) => {
     if ((min !== undefined && arg < min) || (max !== undefined && arg > max)) {
-        throw new TypeError(`${name} exceeds the allowed range of ${min} to ${max}`)
+        if (min === undefined) {
+            throw new RangeError(`${name} must be at most ${max}`)
+        } else if (max === undefined) {
+            throw new RangeError(`${name} must be at least ${min}`)
+        }
+        throw new RangeError(`${name} must be between ${min} and ${max}`)
     }
 }
 

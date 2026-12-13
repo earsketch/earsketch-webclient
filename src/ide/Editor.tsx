@@ -19,6 +19,7 @@ import { lintGutter, setDiagnostics } from "@codemirror/lint"
 import { setSoundNames, setPreview, previewPlugin, setAppLocale, setShowBeatStringAnnotation } from "./EditorWidgets"
 import { playEarcon, SINE_BUMP } from "../audio/earcon"
 import { API_DOC, ANALYSIS_NAMES, EFFECT_NAMES_DISPLAY } from "../api/api"
+import { FILE_DATASET_NAMES, IMAGE_DATASET_NAMES } from "../api/datasets"
 import * as appState from "../app/appState"
 import * as audio from "../app/audiolibrary"
 import { modes as blocksModes } from "./blocksConfig"
@@ -210,6 +211,8 @@ for (const [name, entries] of Object.entries(API_DOC)) {
 const autocompletions = []
 autocompletions.push(...EFFECT_NAMES_DISPLAY.map(label => ({ label, type: "constant", detail: "Effect constant" })))
 autocompletions.push(...ANALYSIS_NAMES.map(label => ({ label, type: "constant", detail: "Analysis constant" })))
+autocompletions.push(...FILE_DATASET_NAMES.map(label => ({ label, type: "constant", detail: "File dataset" })))
+autocompletions.push(...IMAGE_DATASET_NAMES.map(label => ({ label, type: "constant", detail: "Image dataset" })))
 
 let pythonCompletions = completeFromList(pythonFunctions.concat(autocompletions))
 let javascriptCompletions = completeFromList(javascriptFunctions.concat(autocompletions))
