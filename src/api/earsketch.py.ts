@@ -83,6 +83,9 @@ function mapJSErrors(func: Function) {
             throw new Sk.builtin.TypeError(e.message)
         } else if (e.name === "ValueError") {
             throw new Sk.builtin.ValueError(e.message)
+        } else if (e.name === "Error") {
+            // A plain Error is Python's RuntimeError; don't repeat "Error:" in the message.
+            throw new Sk.builtin.RuntimeError(e.message)
         } else {
             throw new Sk.builtin.RuntimeError(e.toString())
         }

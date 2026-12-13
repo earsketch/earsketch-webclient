@@ -949,7 +949,7 @@
       "description": "This function retrieves an image from the web and converts it into a two-dimensional array/list of grayscale values or a three-dimensional list of RGB color values, scaled to the specified number of rows and columns.",
       "parameters": {
         "url": {
-          "description": "The URL at which the image is located"
+          "description": "The URL at which the image is located.<br><br>Note: Your browser downloads the file directly, and many websites block this. If it won't load, try an image from a website with permissive CORS headers."
         },
         "nrows": {
           "description": "The number of rows of pixel data to return (the image will be scaled to match this number of rows)"
@@ -975,15 +975,15 @@
       "description": "This function retrieves a file from the web and returns its contents as a string.",
       "parameters": {
         "url": {
-          "description": "The URL at which the file is located"
+          "description": "The URL at which the file is located.<br><br>Note: Your browser downloads the file directly, and many websites block this. If it won't load, try a file from a website with permissive CORS headers."
         }
       },
       "returns": {
         "description": "File contents as string."
       },
       "example": {
-        "python": "# Load a file via URL\nfileData = importFile(\"https://www.w3.org/TR/PNG/iso_8859-1.txt\")",
-        "javascript": "// Load a file via URL\nvar fileData = importFile(\"https://www.w3.org/TR/PNG/iso_8859-1.txt\");"
+        "python": "# Load a file via URL\nfileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\")",
+        "javascript": "// Load a file via URL\nvar fileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\");"
       }
     },
 

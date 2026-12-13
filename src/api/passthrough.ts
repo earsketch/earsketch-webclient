@@ -19,18 +19,9 @@ import * as renderer from "../audio/renderer"
 import esconsole from "../esconsole"
 import * as ESUtils from "../esutils"
 import * as userConsole from "../ide/console"
-import * as request from "../request"
+import { stringifyFile, stringifyImage } from "./stringify"
 
 class ValueError extends Error {
-    constructor(message: string | undefined) {
-        super(message)
-        this.name = this.constructor.name
-    }
-}
-
-// NOTE: Previously we were the native InternalError, which is not standard:
-// see https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/InternalError
-class InternalError extends Error {
     constructor(message: string | undefined) {
         super(message)
         this.name = this.constructor.name
@@ -540,13 +531,10 @@ export function importImage(_result: DAWData, url: string, nrows: number, ncols:
     checkArgCount("importImage", args, 3, 4)
 
     checkType("url", "string", url)
-    checkType("nrows", "number", nrows)
-    checkType("ncols", "number", ncols)
-
-    if (!url.startsWith("http")) {
-        userConsole.warn("Image url does not start with http, prepending string to url")
-        url = url + "http://"
-    }
+    checkType("nrows", "int", nrows)
+    checkType("ncols", "int", ncols)
+    checkRange("nrows", nrows, { min: 1 })
+    checkRange("ncols", ncols, { min: 1 })
 
     if (includeRGB !== undefined) {
         checkType("color", "boolean", includeRGB)
@@ -554,17 +542,12 @@ export function importImage(_result: DAWData, url: string, nrows: number, ncols:
         includeRGB = false
     }
 
-    // make the HTTP request
-    return request.post("/thirdparty/stringifyimage", {
-        image_url: url,
-        width: "" + nrows,
-        height: "" + ncols,
-        color: "" + !!includeRGB,
-    }).then(response => {
-        esconsole("Image data received: " + response, "PT")
+    // NOTE: For compatibility with the old server endpoint, nrows is passed as the width and ncols as the height.
+    return stringifyImage(url, nrows, ncols, includeRGB).then(response => {
+        esconsole("Image data received: " + JSON.stringify(response), "PT")
         return response
-    }).catch(() => {
-        throw new InternalError("We could not load the image.")
+    }).catch(err => {
+        throw new Error(`Could not load the image. ${err.message}`)
     })
 }
 
@@ -575,17 +558,11 @@ export function importFile(_result: DAWData, url: string) {
     checkArgCount("importFile", args, 1, 1)
     checkType("url", "string", url)
 
-    if (url.substring(0, 4) !== "http") {
-        userConsole.warn("File url does not start with http:// - prepending string to url")
-        url = "http://" + url
-    }
-
-    // make the HTTP request
-    return request.post("/thirdparty/stringifyfile", { file_url: url }).then(response => {
+    return stringifyFile(url).then(response => {
         esconsole("File data received: " + response, "PT")
         return response
-    }).catch(() => {
-        throw new InternalError("We could not load the file.")
+    }).catch(err => {
+        throw new Error(`Could not load the file. ${err.message}`)
     })
 }
 
@@ -968,7 +945,12 @@ const checkType = (name: string, expectedType: string, arg: any) => {
 
 const checkRange = (name: string, arg: number, { min, max }: { min?: number, max?: number }) => {
     if ((min !== undefined && arg < min) || (max !== undefined && arg > max)) {
-        throw new TypeError(`${name} exceeds the allowed range of ${min} to ${max}`)
+        if (min === undefined) {
+            throw new RangeError(`${name} must be at most ${max}`)
+        } else if (max === undefined) {
+            throw new RangeError(`${name} must be at least ${min}`)
+        }
+        throw new RangeError(`${name} must be between ${min} and ${max}`)
     }
 }
 

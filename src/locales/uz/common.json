@@ -744,8 +744,8 @@
         "description": "Fayl tarkibi satr ko'rinishida."
       },
       "example": {
-        "python": "# faylni URL link orqali yuklash\nfileData = importFile(\"https://www.w3.org/TR/PNG/iso_8859-1.txt\")",
-        "javascript": "// faylni URL link orqali yuklash\nvar fileData = importFile(\"https://www.w3.org/TR/PNG/iso_8859-1.txt\");"
+        "python": "# faylni URL link orqali yuklash\nfileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\")",
+        "javascript": "// faylni URL link orqali yuklash\nvar fileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\");"
       }
     },
     "init": {

@@ -744,8 +744,8 @@
         "description": "ᐃᓗᓕᖏ ᑐᖁᕐᓗᒋᑦ ᐊᒃᖢᓇᐅᔭᖅᑎᑐᑦ."
       },
       "example": {
-        "python": "# Load a file via URL\nfileData = importFile(\"https://www.w3.org/TR/PNG/iso_8859-1.txt\")",
-        "javascript": "// Load a file via URL\nvar fileData = importFile(\"https://www.w3.org/TR/PNG/iso_8859-1.txt\");"
+        "python": "# Load a file via URL\nfileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\")",
+        "javascript": "// Load a file via URL\nvar fileData = importFile(\"https://www.rfc-editor.org/rfc/rfc1149.txt\");"
       }
     },
     "init": {
