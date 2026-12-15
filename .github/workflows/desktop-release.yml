@@ -1,0 +1,96 @@
+name: Desktop release
+
+# Builds the Electron desktop app (desktop/) for macOS, Windows and Linux.
+#
+# - Push a tag like `desktop-v0.1.0` (matching desktop/package.json's version) to build
+#   everything and attach it to a DRAFT pre-release. Review the draft, then publish it by hand.
+# - Run it manually (Actions → Desktop release → Run workflow) to build without releasing;
+#   the files are kept as workflow artifacts.
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest   # Apple silicon runner; builds both arm64 and x64 DMGs
+            files: desktop/dist/*.dmg
+          - os: windows-latest
+            files: desktop/dist/*.exe
+          - os: ubuntu-latest
+            files: desktop/dist/*.AppImage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Check tag matches desktop/package.json version
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        shell: bash
+        run: |
+          version=$(node -p "require('./desktop/package.json').version")
+          if [ "desktop-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match desktop/package.json version $version"
+            exit 1
+          fi
+
+      - name: Install web client dependencies
+        run: npm ci
+
+      - name: Install desktop dependencies
+        run: npm ci
+        working-directory: desktop
+
+      - name: Build web client and package app
+        run: npm run dist
+        working-directory: desktop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: earsketch-desktop-${{ matrix.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  release:
+    name: Draft pre-release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create draft pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#desktop-v}"
+          sed "s/<version>/$version/g" desktop/RELEASE_NOTES.md > notes.md
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --draft \
+            --prerelease \
+            --latest=false \
+            --title "EarSketch Desktop $version (pre-release)" \
+            --notes-file notes.md

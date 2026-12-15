@@ -5,7 +5,7 @@
 // keeps localStorage — where anonymous-mode scripts live — persistent across launches, and
 // lets the page use fetch, Web Audio, AudioWorklet and module scripts like it does on the web.
 
-import { app, BrowserWindow, net, protocol, session, shell } from "electron"
+import { app, BrowserWindow, Menu, net, protocol, session, shell } from "electron"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -63,6 +63,49 @@ async function handleAppRequest(request) {
     }
 }
 
+// Replaces Electron's default menu, whose Help items link to electronjs.org.
+// No page-zoom items: Cmd/Ctrl +/- is the DAW's horizontal zoom, and menu accelerators
+// would take it. EarSketch has its own font-size control.
+function buildMenu() {
+    const isMac = process.platform === "darwin"
+    const template = [
+        ...(isMac
+            ? [{
+                label: app.name,
+                submenu: [
+                    { role: "about" },
+                    { type: "separator" },
+                    { role: "hide" },
+                    { role: "hideOthers" },
+                    { role: "unhide" },
+                    { type: "separator" },
+                    { role: "quit" },
+                ],
+            }]
+            : [{ label: "File", submenu: [{ role: "quit" }] }]),
+        { role: "editMenu" },
+        {
+            label: "View",
+            submenu: [
+                { role: "reload" },
+                { role: "toggleDevTools" },
+                { type: "separator" },
+                { role: "togglefullscreen" },
+            ],
+        },
+        { role: "windowMenu" },
+        {
+            role: "help",
+            submenu: [
+                { label: "EarSketch Website", click: () => shell.openExternal("https://earsketch.gatech.edu") },
+                { label: "Report a Problem", click: () => shell.openExternal("https://github.com/earsketch/earsketch-webclient/issues") },
+                ...(isMac ? [] : [{ type: "separator" }, { role: "about" }]),
+            ],
+        },
+    ]
+    return Menu.buildFromTemplate(template)
+}
+
 function isAppUrl(url) {
     return DEV_URL ? url.startsWith(DEV_URL) : url.startsWith(APP_ORIGIN + "/")
 }
@@ -117,6 +160,13 @@ if (!app.requestSingleInstanceLock()) {
 
     app.whenReady().then(() => {
         protocol.handle(SCHEME, handleAppRequest)
+        app.setAboutPanelOptions({
+            applicationName: "EarSketch",
+            applicationVersion: app.getVersion(),
+            website: "https://earsketch.gatech.edu",
+            iconPath: ICON,
+        })
+        Menu.setApplicationMenu(buildMenu())
         if (process.platform === "darwin" && !app.isPackaged) {
             app.dock.setIcon(ICON)
         }

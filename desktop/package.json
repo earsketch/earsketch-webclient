@@ -11,7 +11,7 @@
     "build:web": "node scripts/build-web.mjs",
     "start": "npm run build:web && electron .",
     "start:nobuild": "electron .",
-    "dist": "npm run build:web && electron-builder",
+    "dist": "npm run build:web && electron-builder --publish never",
     "dist:dir": "npm run build:web && electron-builder --dir"
   },
   "devDependencies": {
@@ -21,6 +21,7 @@
   "build": {
     "appId": "edu.gatech.earsketch.desktop",
     "productName": "EarSketch",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "directories": {
       "buildResources": "build",
       "output": "dist"
@@ -33,16 +34,38 @@
     ],
     "mac": {
       "category": "public.app-category.music",
-      "target": "dmg",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
       "extendInfo": {
         "NSMicrophoneUsageDescription": "EarSketch uses the microphone to record your own sounds."
       }
     },
     "win": {
-      "target": "nsis"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
     },
     "linux": {
-      "target": "AppImage",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        }
+      ],
       "category": "Audio"
     }
   }

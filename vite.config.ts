@@ -40,6 +40,14 @@ export default ({ mode }: { mode: string }) => {
             splitVendorChunkPlugin(),
             react(),
             ...(isTest ? [] : [adapter(analyzer({ analyzerMode: "static" }))]),
+            // The desktop app sends no analytics, so don't download the Google tag script either.
+            ...(env.ES_WEB_DESKTOP === "true"
+                ? [{
+                    name: "strip-gtag",
+                    transformIndexHtml: (html: string) =>
+                        html.replace(/\s*<script async src="https:\/\/www\.googletagmanager\.com\/gtag\/js[^"]*"><\/script>/, ""),
+                }]
+                : []),
         ],
         // https://vite.dev/guide/dep-pre-bundling.html#monorepos-and-linked-dependencies
         optimizeDeps: {
