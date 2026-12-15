@@ -431,7 +431,7 @@ export const ScriptBrowser = () => {
 
             <div className="grow min-h-0 flex flex-col justify-start" role="tabpanel">
                 <RegularScriptCollection />
-                <SharedScriptCollection />
+                {!ES_WEB_DESKTOP && <SharedScriptCollection />}
                 <DeletedScriptCollection />
             </div>
         </>

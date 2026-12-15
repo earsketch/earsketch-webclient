@@ -1,0 +1,49 @@
+{
+  "name": "earsketch-desktop",
+  "productName": "EarSketch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EarSketch desktop app (Electron shell around the web client)",
+  "main": "main.mjs",
+  "author": "GTCMT",
+  "license": "NA",
+  "scripts": {
+    "build:web": "node scripts/build-web.mjs",
+    "start": "npm run build:web && electron .",
+    "start:nobuild": "electron .",
+    "dist": "npm run build:web && electron-builder",
+    "dist:dir": "npm run build:web && electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "edu.gatech.earsketch.desktop",
+    "productName": "EarSketch",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "main.mjs",
+      "package.json",
+      "build/icon.png",
+      "web/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.music",
+      "target": "dmg",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "EarSketch uses the microphone to record your own sounds."
+      }
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Audio"
+    }
+  }
+}

@@ -11,6 +11,8 @@ declare const ES_WEB_SHOW_COMPETITION_SUBMIT: boolean
 declare const ES_WEB_SHOW_COMPETITION_BANNER: boolean
 declare const ES_WEB_SHOW_FEATURED_SOUNDS: boolean
 declare const ES_WEB_FEATURED_ARTISTS: string[]
+// True in the Electron desktop build: hides login, notifications and other account-only UI.
+declare const ES_WEB_DESKTOP: boolean
 declare const UI_LOGGER_URL: string
 
 declare const Kali: any

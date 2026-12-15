@@ -1250,8 +1250,10 @@ export const App = () => {
                     <FontSizeMenu />
                     <SwitchThemeButton />
                     <MiscActionMenu />
-                    <NotificationMenu openSharedScript={openSharedScript} />
-                    <LoginMenu {...{ loginState, isAdmin, username, password, setUsername, setPassword, login, logout }} />
+                    {!ES_WEB_DESKTOP && <>
+                        <NotificationMenu openSharedScript={openSharedScript} />
+                        <LoginMenu {...{ loginState, isAdmin, username, password, setUsername, setPassword, login, logout }} />
+                    </>}
                 </div>
             </header>}
             <IDE closeAllTabs={closeAllTabs} importScript={importScript} shareScript={shareScript} downloadScript={downloadScript} />

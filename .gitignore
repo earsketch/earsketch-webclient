@@ -46,3 +46,8 @@ playwright-report/
 .playwright-mcp/
 eslint_report.json
 stats.html
+
+# Desktop (Electron) app
+desktop/node_modules/
+desktop/web/
+desktop/dist/

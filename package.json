@@ -13,6 +13,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:desktop": "vite --mode desktop",
     "build": "tsc -b && vite build",
     "lint": "eslint src",
     "preview": "vite preview",
