@@ -42,8 +42,8 @@ Point the build at another API with `ES_API_HOST=... npm run build:web`. The def
 
 1. Bump `version` in `desktop/package.json` and merge it.
 2. Push a matching tag, for example `git tag desktop-v0.1.0 && git push origin desktop-v0.1.0`.
-3. The workflow creates a **draft pre-release** with the DMGs, Windows installer and AppImage. The notes come from `RELEASE_NOTES.md`, with `<version>` filled in.
-4. Check the draft on GitHub, then publish it. It's marked pre-release and not "Latest", so the web client's `v2.x` releases are unaffected.
+3. The workflow creates a **draft pre-release** with the DMGs, Windows installer and AppImage.
+4. Edit the draft on GitHub, paste in the release notes, then publish it. It's marked pre-release and not "Latest", so the web client's `v2.x` releases are unaffected.
 
 To build without releasing, run the workflow by hand from the Actions tab; the files are kept as workflow artifacts.
 

@@ -87,10 +87,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#desktop-v}"
-          sed "s/<version>/$version/g" desktop/RELEASE_NOTES.md > notes.md
           gh release create "$GITHUB_REF_NAME" artifacts/* \
             --draft \
             --prerelease \
             --latest=false \
             --title "EarSketch Desktop $version (pre-release)" \
-            --notes-file notes.md
+            --notes "Draft: paste the release notes here before publishing."
